@@ -130,6 +130,11 @@ const EMERGENCY_WITHDRAWAL_EXECUTED: Symbol = symbol_short!("emerg_exe");
 const CONTRACT_UPGRADED: Symbol = symbol_short!("upgraded");
 // Issue #1661: milestone release tracking
 const MILESTONE_RELEASED: Symbol = symbol_short!("mile_rel");
+// Issue #1670: events for previously un-instrumented state-changing operations
+const POOL_TOKEN_SET: Symbol = symbol_short!("pool_tok");
+const POOL_SAVED: Symbol = symbol_short!("pool_saved");
+const POOL_SCHOOL_LINKED: Symbol = symbol_short!("schl_lnkd");
+const FUNDS_WITHDRAWN: Symbol = symbol_short!("funds_wdwn");
 
 /// Current contract release version. Bumped on every release so off-chain
 /// clients can detect which contract build is deployed.
@@ -661,6 +666,16 @@ impl Contract {
     }
 
     /// Create a new sponsorship pool linked to a registered school.
+    ///
+    /// # Authorization
+    /// Both `creator` and `school` must authorize this call.  Requiring the
+    /// school's authorization prevents an arbitrary caller from linking a
+    /// registered school to a pool without that school's consent (issue #1674).
+    ///
+    /// # Panics
+    /// - `ContractError::SchoolNotRegistered` if `school` has not been
+    ///   registered by the platform admin via [`Contract::register_school`].
+    /// - Authorization error if `creator` or `school` does not authorize.
     pub fn create_pool_for_school(
         env: Env,
         creator: Address,
@@ -671,6 +686,9 @@ impl Contract {
         application_deadline: u64,
     ) -> u32 {
         creator.require_auth();
+        // Issue #1674: the school must also authorize the linkage so it cannot
+        // be attached to a pool without its explicit consent.
+        school.require_auth();
 
         if !Self::is_school_registered(env.clone(), school.clone()) {
             env.panic_with_error(ContractError::SchoolNotRegistered);
@@ -687,6 +705,11 @@ impl Contract {
         let pool_school_key = (Symbol::new(&env, POOL_SCHOOL_PREFIX), pool_id);
         env.storage().persistent().set(&pool_school_key, &school);
         extend_persistent_ttl(&env, &pool_school_key);
+
+        // Issue #1670: emit school-pool-linked event
+        env.events()
+            .publish((POOL_SCHOOL_LINKED, pool_id), (school.clone(),));
+
         pool_id
     }
 
@@ -767,14 +790,20 @@ impl Contract {
         let metadata_key = (Symbol::new(&env, SAVED_METADATA_PREFIX), pool_id);
         env.storage()
             .persistent()
-            .set(&metadata_key, &(description, url, image_hash));
+            .set(&metadata_key, &(description.clone(), url.clone(), image_hash.clone()));
         extend_persistent_ttl(&env, &metadata_key);
 
         let signers_key = (Symbol::new(&env, "pool_signers"), pool_id);
         env.storage()
             .persistent()
-            .set(&signers_key, &(required_signatures, signers));
+            .set(&signers_key, &(required_signatures, signers.clone()));
         extend_persistent_ttl(&env, &signers_key);
+
+        // Issue #1670: emit pool-saved event
+        env.events().publish(
+            (POOL_SAVED, pool_id),
+            (pool.sponsor.clone(), description, url, image_hash, required_signatures, signers.len()),
+        );
     }
 
     /// Return the multi-signature threshold and signer list saved for a pool.
@@ -799,6 +828,10 @@ impl Contract {
         let token_key = (Symbol::new(&env, POOL_TOKEN_PREFIX), pool_id);
         env.storage().persistent().set(&token_key, &token_address);
         extend_persistent_ttl(&env, &token_key);
+
+        // Issue #1670: emit pool-token-set event
+        env.events()
+            .publish((POOL_TOKEN_SET, pool_id), (pool.sponsor.clone(), token_address));
     }
 
     /// Get the token address configured for a pool via [`Contract::set_pool_token`].
@@ -1845,6 +1878,10 @@ impl Contract {
         pool.collected -= surplus;
         env.storage().persistent().set(&pool_id, &pool);
         extend_persistent_ttl(&env, &pool_id);
+
+        // Issue #1670: emit funds-withdrawn event
+        env.events()
+            .publish((FUNDS_WITHDRAWN, pool_id), (pool.sponsor.clone(), surplus, pool.collected));
     }
 
     /// Claim funds: allows an approved student to receive a partial or full
@@ -2835,3 +2872,5 @@ mod test_issue_1650_token_resolution;
 
 
 mod test_issue_1652_application_deadline;
+mod test_issue_1674_school_auth;
+mod test_issue_1670_events;

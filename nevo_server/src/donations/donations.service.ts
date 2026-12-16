@@ -123,6 +123,22 @@ export class DonationsService {
     return this.donationRepo.save(donation);
   }
 
+  /**
+   * Marks a donation as refunded using an object identifying the donation.
+   * Looks up the donation by `txHash` for idempotency.  When no matching
+   * donation is found, the call is a no-op and returns `null`.
+   * @param data Identifies the donation to mark refunded.
+   * @returns The updated donation, or `null` when none is recorded.
+   */
+  async markDonationRefunded(data: {
+    poolId: string;
+    donorWallet: string;
+    amount: string;
+    txHash: string;
+  }): Promise<Donation | null> {
+    return this.markRefunded(data.txHash);
+  }
+
   async recordDonation(data: {
     poolId: string;
     donorWallet: string;

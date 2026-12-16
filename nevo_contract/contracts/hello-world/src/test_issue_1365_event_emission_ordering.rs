@@ -369,7 +369,8 @@ fn test_single_actions_emit_exactly_one_event() {
     let student = Address::generate(&env);
     let donor = Address::generate(&env);
 
-    // create_pool_for_school delegates to create_pool.
+    // create_pool_for_school delegates to create_pool (pool_crtd) and also
+    // emits schl_lnkd for the school-pool linking (issue #1670), so 2 events.
     s.client.create_pool_for_school(
         &s.sponsor,
         &String::from_str(&env, "Another Pool"),
@@ -378,7 +379,7 @@ fn test_single_actions_emit_exactly_one_event() {
         &s.school,
         &APPLICATION_DEADLINE,
     );
-    assert_eq!(event_count(&env, &s.contract_id), 1, "create_pool_for_school");
+    assert_eq!(event_count(&env, &s.contract_id), 2, "create_pool_for_school emits pool_crtd + schl_lnkd");
 
     // create_pool_with_fee with no fee configured only creates the pool.
     s.client.create_pool_with_fee(
