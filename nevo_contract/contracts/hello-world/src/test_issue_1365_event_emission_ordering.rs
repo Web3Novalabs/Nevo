@@ -93,6 +93,7 @@ fn test_create_pool_with_fee_emits_fee_paid_before_pool_created() {
     let title = String::from_str(&env, "Fee Pool");
     let description = String::from_str(&env, "fee then pool");
 
+    s.client.set_crowdfunding_token(&s.admin, &s.token);
     s.client.set_creation_fee(&s.admin, &50i128);
     StellarAssetClient::new(&env, &s.token).mint(&creator, &50i128);
 
@@ -444,6 +445,7 @@ fn test_admin_privileged_paths_emit_events() {
 
     let creator = Address::generate(&env);
     StellarAssetClient::new(&env, &s.token).mint(&creator, &50i128);
+    s.client.set_crowdfunding_token(&s.admin, &s.token);
     s.client.create_pool_with_fee(
         &creator,
         &String::from_str(&env, "Fee Pool"),
@@ -461,7 +463,7 @@ fn test_admin_privileged_paths_emit_events() {
         soroban_sdk::vec![&env, FEES_CLAIMED.into_val(&env), s.admin.into_val(&env)],
         (50i128,).into_val(&env),
     );
-    assert_eq!(s.client.get_unclaimed_fees(), 0);
+    assert_eq!(s.client.get_unclaimed_fees(&s.token), 0);
     assert_eq!(TokenClient::new(&env, &s.token).balance(&s.admin), 50);
 }
 

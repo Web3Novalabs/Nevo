@@ -36,6 +36,7 @@ fn setup_with_accrued_fees(env: &Env, fee: i128) -> (Address, ContractClient<'_>
 
     let creator = Address::generate(env);
     let fee_token = create_token(env, fee, &creator);
+    client.set_crowdfunding_token(&admin, &fee_token);
     client.create_pool_with_fee(
         &creator,
         &String::from_str(env, "Fee Pool"),
@@ -58,7 +59,7 @@ fn test_admin_claims_protocol_fees_correctly() {
     let (admin, client, fee_token) = setup_with_accrued_fees(&env, fee);
 
     // The pool creation accrued exactly `fee` in unclaimed protocol fees.
-    assert_eq!(client.get_unclaimed_fees(), fee);
+    assert_eq!(client.get_unclaimed_fees(&fee_token), fee);
 
     let claimed = client.claim_protocol_fees(&admin, &fee_token);
     assert_eq!(claimed, fee);
@@ -68,7 +69,7 @@ fn test_admin_claims_protocol_fees_correctly() {
     assert_eq!(token_client.balance(&admin), fee);
 
     // (4) the unclaimed-fee accumulator is reset to zero.
-    assert_eq!(client.get_unclaimed_fees(), 0);
+    assert_eq!(client.get_unclaimed_fees(&fee_token), 0);
 }
 
 /// (2): a non-admin caller is rejected with `UnauthorizedAdmin` (#3).

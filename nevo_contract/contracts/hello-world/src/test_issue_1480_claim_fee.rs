@@ -20,11 +20,11 @@ fn create_token(env: &Env, amount: i128, recipient: &Address) -> Address {
     token.address()
 }
 
-fn unclaimed_fees(env: &Env, contract_id: &Address) -> i128 {
+fn unclaimed_fees(env: &Env, contract_id: &Address, token: &Address) -> i128 {
     env.as_contract(contract_id, || {
         env.storage()
             .persistent()
-            .get::<_, i128>(&Symbol::new(env, UNCLAIMED_FEES))
+            .get::<_, i128>(&unclaimed_fees_key(env, token))
             .unwrap_or(0)
     })
 }
@@ -87,7 +87,7 @@ fn test_claim_funds_fee_table_truncating_integer_division() {
 
     let (contract_id, client, pool_id, student, token) = setup_claimable(&env, total as u128);
     let token_client = token::Client::new(&env, &token);
-    let mut fees_before = unclaimed_fees(&env, &contract_id);
+    let mut fees_before = unclaimed_fees(&env, &contract_id, &token);
     let mut student_before = token_client.balance(&student);
 
     for (claim_amount, fee, net) in cases {
@@ -98,7 +98,7 @@ fn test_claim_funds_fee_table_truncating_integer_division() {
 
         client.claim_funds(&student, &pool_id, &claim_amount, &token);
 
-        let fees_after = unclaimed_fees(&env, &contract_id);
+        let fees_after = unclaimed_fees(&env, &contract_id, &token);
         let student_after = token_client.balance(&student);
         assert_eq!(fees_after - fees_before, fee);
         assert_eq!(student_after - student_before, net);
@@ -130,12 +130,12 @@ fn test_claim_funds_sub_100_fragmentation_avoids_fees() {
     let collected = (fragmented_total + aggregate) as u128;
 
     let (contract_id, client, pool_id, student, token) = setup_claimable(&env, collected);
-    let fees_start = unclaimed_fees(&env, &contract_id);
+    let fees_start = unclaimed_fees(&env, &contract_id, &token);
 
     for _ in 0..fragments {
         client.claim_funds(&student, &pool_id, &fragment, &token);
     }
-    let fees_after_fragments = unclaimed_fees(&env, &contract_id);
+    let fees_after_fragments = unclaimed_fees(&env, &contract_id, &token);
     assert_eq!(
         fees_after_fragments - fees_start,
         0,
@@ -143,7 +143,7 @@ fn test_claim_funds_sub_100_fragmentation_avoids_fees() {
     );
 
     client.claim_funds(&student, &pool_id, &aggregate, &token);
-    let fees_after_aggregate = unclaimed_fees(&env, &contract_id);
+    let fees_after_aggregate = unclaimed_fees(&env, &contract_id, &token);
     assert_eq!(
         fees_after_aggregate - fees_after_fragments,
         aggregate / 100,

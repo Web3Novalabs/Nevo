@@ -266,6 +266,8 @@ export class SyncService implements OnModuleInit {
    * - `topic[1]` — The on-chain pool identifier (`contractPoolId`).
    * - `value[0]` — Wallet address of the pool creator (`creatorWallet`).
    * - `value[1]` — Fundraising goal amount in base units (`goal`).
+   * - `value[2]` — Pool title (`title`).
+   * - `value[3]` — Pool description (`description`).
    *
    * The method first checks for duplicate transactions (both within-run and persisted).
    * If the transaction is not a duplicate, it upserts the pool record via `PoolsService`.
@@ -280,11 +282,15 @@ export class SyncService implements OnModuleInit {
     const contractPoolId = event.topic[1];
     const creatorWallet = event.value[0];
     const goal = event.value[1];
+    const title = event.value[2];
+    const description = event.value[3];
 
     await this.poolsService.upsertFromChain({
       contractPoolId,
       creatorWallet,
       goal,
+      title,
+      description,
     });
     if (event.txHash) {
       await this.history?.record(creatorWallet, {

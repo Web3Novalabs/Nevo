@@ -136,6 +136,42 @@ describe('PoolsService', () => {
     expect(savedArg()).toMatchObject(chainData);
   });
 
+  it('stores the on-chain title and description on insert', async () => {
+    const { service, savedArg } = await buildService(null);
+
+    await service.upsertFromChain({
+      ...chainData,
+      title: 'On-chain title',
+      description: 'On-chain description',
+    });
+
+    expect(savedArg()).toMatchObject({
+      title: 'On-chain title',
+      description: 'On-chain description',
+    });
+  });
+
+  it('inserts empty metadata when the event carries none', async () => {
+    const { service, savedArg } = await buildService(null);
+
+    await service.upsertFromChain(chainData);
+
+    expect(savedArg()).toMatchObject({ title: '', description: '' });
+  });
+
+  it('fits on-chain text to what the database accepts', async () => {
+    const { service, savedArg } = await buildService(null);
+
+    await service.upsertFromChain({
+      ...chainData,
+      title: 'a\0' + 'b'.repeat(300),
+      description: 'before\0after',
+    });
+
+    expect(savedArg().title).toBe('a' + 'b'.repeat(254));
+    expect(savedArg().description).toBe('beforeafter');
+  });
+
   it('updates chain fields without overwriting off-chain metadata', async () => {
     const existing = makePool({
       creatorWallet: 'GOLD',
@@ -146,7 +182,11 @@ describe('PoolsService', () => {
     });
     const { service, savedArg } = await buildService(existing);
 
-    await service.upsertFromChain(chainData);
+    await service.upsertFromChain({
+      ...chainData,
+      title: 'On-chain title',
+      description: 'On-chain description',
+    });
 
     const saved = savedArg();
     expect(saved.creatorWallet).toBe('GWALLET');
