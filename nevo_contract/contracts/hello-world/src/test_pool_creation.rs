@@ -35,7 +35,7 @@ fn test_create_pool_valid_config() {
 
 /// Test 2: Invalid description (too long) fails validation
 #[test]
-#[should_panic(expected = "Description exceeds maximum length")]
+#[should_panic(expected = "Error(Contract, #41)")]
 fn test_create_pool_invalid_description_too_long() {
     let env = Env::default();
     let contract_id = env.register(Contract, ());
@@ -191,7 +191,7 @@ fn test_create_pool_max_description_length() {
 
 /// Test 9: Description of 501 characters fails
 #[test]
-#[should_panic(expected = "Description exceeds maximum length")]
+#[should_panic(expected = "Error(Contract, #41)")]
 fn test_create_pool_501_char_description_fails() {
     let env = Env::default();
     let contract_id = env.register(Contract, ());
@@ -255,7 +255,7 @@ fn test_create_pool_invalid_empty_title() {
 
 /// Test 12: Invalid config with empty description fails validation
 #[test]
-#[should_panic(expected = "Description cannot be empty")]
+#[should_panic(expected = "Error(Contract, #40)")]
 fn test_create_pool_invalid_empty_description() {
     let env = Env::default();
     let contract_id = env.register(Contract, ());

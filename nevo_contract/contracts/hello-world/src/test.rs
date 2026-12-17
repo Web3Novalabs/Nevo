@@ -240,7 +240,7 @@ fn test_get_total_raised_rejects_missing_pool() {
 }
 
 #[test]
-#[should_panic(expected = "Description exceeds maximum length")]
+#[should_panic(expected = "Error(Contract, #41)")]
 fn test_pool_description_exceeds_max_length() {
     let env = Env::default();
     let contract_id = env.register(Contract, ());
@@ -1365,7 +1365,7 @@ fn test_request_emergency_withdraw_non_admin_fails_with_auth_error() {
 }
 
 #[test]
-#[should_panic(expected = "EmergencyWithdrawalAlreadyRequested")]
+#[should_panic(expected = "Error(Contract, #53)")]
 fn test_request_emergency_withdraw_duplicate_fails() {
     let env = Env::default();
     env.mock_all_auths();

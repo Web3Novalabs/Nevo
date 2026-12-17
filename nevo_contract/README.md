@@ -202,18 +202,73 @@ that have been completely idle for longer than the extend window need restoring.
 
 ---
 
-## Refund Behaviour
+## Refund Policy
 
-`refund_donation` lowers `pool.collected` and then **recomputes the pool state**
-so it stays consistent with the collected amount:
+A donor can be refunded only if the funding goal was **not met**, or the pool
+was **cancelled**. A pool that reached its goal cannot be drained by refunds
+unless it is explicitly cancelled (issue #1808).
 
-- If the pool was `Completed` and `collected` drops below `goal`, the state
-  returns to `Active`.
-- If `collected` still meets or exceeds `goal`, the state remains `Completed`.
+`refund_donation(pool_id, donor, token)` is evaluated in this order:
 
-On a **full refund** (the donor's contribution reaches zero), the donor marker
-`(pool_id, "donor", donor)` is cleared and the pool's donor count is decremented,
-so a later re-donation by the same address counts as a new donor.
+| Pool state | Goal met | Result |
+|------------|----------|--------|
+| `Closed` (or `is_closed`) | any | rejected with `PoolIsClosed` |
+| `Disbursed`, or any student has claimed funds | any | rejected with `InvalidPoolState` |
+| `Cancelled` | any | **allowed immediately**: no deadline or grace wait |
+| `Active` | yes (`collected >= goal`) | rejected with `InvalidPoolState` |
+| `Active` | no, and approved allocations are still locked | rejected with `InvalidPoolState` |
+| `Active` | no, before the refund deadline + grace | rejected with `PoolNotExpired` |
+| `Active` | no, after the refund deadline + grace | **allowed** |
+| `Completed` | yes | rejected with `InvalidPoolState` |
+| `Paused` | any | rejected with `InvalidPoolState` |
+
+Notes:
+
+- **Cancelling voids allocations.** `cancel_pool` moves the pool to `Cancelled`,
+  which makes refunds available immediately. The sponsor may cancel only before
+  any milestone is released or funds claimed; the platform admin may cancel at
+  any time. A cancelled pool must be fully refunded before `close_pool` succeeds.
+- **Refunds never push a goal-met pool below its goal (#1665).** Because a
+  `Completed` pool cannot be refunded, `collected` can only drop below `goal` on
+  a pool that was never `Completed` or that was cancelled, so there is no state
+  to recompute after a refund.
+- **Refund deadline.** The effective deadline is the explicit `pool_deadline`
+  (see `set_pool_deadline`) if set, otherwise the funding deadline plus
+  `REFUND_GRACE_PERIOD_LEDGERS`, in ledger sequences. Refunds open once the
+  ledger is past the deadline and the grace period has elapsed.
+- On a **full refund** the donor's contribution record is cleared, so a later
+  re-donation by the same address is tracked afresh.
+
+### Pool lifecycle
+
+State changes go through one `transition` helper with an explicit table, and
+every transition emits a `pool_stat` event (issue #1811):
+
+| From | Allowed to |
+|------|------------|
+| `Active` | `Paused`, `Completed`, `Cancelled`, `Disbursed` |
+| `Paused` | `Active`, `Cancelled` |
+| `Completed` | `Cancelled`, `Disbursed` |
+| `Cancelled` | `Closed` |
+| `Disbursed` | `Closed` |
+| `Closed` | none |
+
+- `donate` moves `Active` to `Completed` when the goal is reached.
+- `cancel_pool(caller, pool_id)`: sponsor (before any release) or admin (any time).
+- `finalize_pool(caller, pool_id)`: sponsor, linked school or admin; moves the
+  pool to `Disbursed` once there are no pending applications and every approved
+  allocation is fully claimed.
+- `close_pool(pool_id)`: sponsor, from `Disbursed` or `Cancelled` (fully refunded).
+
+`set_pool_state` remains an unrestricted test/admin helper and is not part of the
+validated lifecycle.
+
+### Milestones
+
+`release_milestone` requires the student's application to be `Approved` and the
+pool to be `Active` or `Completed`. Released milestones are immutable:
+`setup_application_milestones` fails with `MilestonesAlreadyReleased` once any
+milestone has been released, and `release_milestones` rejects duplicate indexes.
 
 ---
 
@@ -387,7 +442,7 @@ only the typed `ApplicationStatus` enum and enforces the state machine above.
 
 ## Error Handling
 
-All contract errors are defined in `ContractError` enum with numeric codes:
+All contract errors are defined in `ContractError` enum with numeric codes. The table below shows the first codes only; see [ERRORS.md](ERRORS.md) for the full, authoritative list (codes are append-only):
 
 | Code | Error | Description |
 |------|-------|-------------|
