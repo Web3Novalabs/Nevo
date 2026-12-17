@@ -8,6 +8,11 @@ import {
   Matches,
   MaxLength,
 } from 'class-validator';
+import {
+  IsPositiveI128String,
+  MaxByteLength,
+  POOL_LIMITS,
+} from '../../common/pool-limits.js';
 import { STELLAR_PUBLIC_KEY } from '../../common/stellar-public-key.js';
 
 export class CreatePoolDto {
@@ -24,24 +29,32 @@ export class CreatePoolDto {
   })
   creatorWallet: string;
 
-  @ApiProperty({ maxLength: 100 })
+  @ApiProperty({
+    description: `At most ${POOL_LIMITS.TITLE_MAX_BYTES} bytes (UTF-8), matching the contract's MAX_TITLE_LENGTH.`,
+    maxLength: POOL_LIMITS.TITLE_MAX_BYTES,
+  })
   @IsString()
   @IsNotEmpty()
-  @MaxLength(100)
+  @MaxByteLength(POOL_LIMITS.TITLE_MAX_BYTES)
   title: string;
 
-  @ApiProperty({ maxLength: 1000 })
+  @ApiProperty({
+    description: `At most ${POOL_LIMITS.DESCRIPTION_MAX_BYTES} bytes (UTF-8), matching the contract's MAX_DESCRIPTION_LENGTH.`,
+    maxLength: POOL_LIMITS.DESCRIPTION_MAX_BYTES,
+  })
   @IsString()
   @IsNotEmpty()
-  @MaxLength(1000)
+  @MaxByteLength(POOL_LIMITS.DESCRIPTION_MAX_BYTES)
   description: string;
 
   @ApiProperty({
-    description: 'Fundraising target, as a numeric string in stroops.',
+    description:
+      "Fundraising target, as a numeric string in stroops. Must be > 0 and fit the contract's i128.",
     example: '1000000000',
   })
   @IsNumberString()
   @Matches(/^[1-9][0-9]*$/, { message: 'goal must be a positive integer' })
+  @IsPositiveI128String()
   goal: string;
 
   @ApiPropertyOptional({
