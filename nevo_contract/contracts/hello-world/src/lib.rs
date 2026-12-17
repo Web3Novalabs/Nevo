@@ -223,7 +223,7 @@ pub enum ContractError {
     Insolvency = 37,
     /// `withdraw_unallocated_funds` called when no unallocated surplus remains.
     NoSurplusToWithdraw = 38,
-    CrowdfundingTokenNotSet = 36,
+    CrowdfundingTokenNotSet = 39,
 }
 
 // Helper functions for timestamp/deadline edge-case tests
@@ -2709,129 +2709,128 @@ impl Contract {
     }
 }
 
-// mod test;
-// mod test_campaign_lifecycle;
-// mod test_contract_initialization;
-// mod test_issue_1287_pool_multisig;
-// mod test_issue_1319_memory;
-// mod test_issue_1480_claim_fee;
-// mod test_issue_1478_campaign_enumeration;
-// mod test_issue_1477_pool_school_relationship;
-// mod test_issue_1467_create_pool_validation_panics;
-// mod test_issue_1469_milestone_setup_panics;
-// mod test_issue_1470_get_pool_omits_state;
-// mod test_issue_1472_application_index_bounds;
-// mod test_issue_1473_get_application_claimed_amount_consistency;
-// mod test_issue_1482_pool_getter_missing_pool;
-// mod test_issue_1483_crowdfunding_token_unset;
-// mod test_issue_1484_create_campaign_with_fee;
-// mod test_issue_1485_campaign_balance_alias;
-// mod test_issue_1487_emergency_withdraw_amount_validation;
-// mod test_get_max_description_length;
-// mod test_issues;
-// mod test_auth_bypass;
-// mod test_numeric_overflow;
-// mod test_timestamp_edge_cases;
-// mod test_token_transfer_errors;
-// mod test_get_total_raised;
-// mod test_is_school_registered;
-// mod test_get_school_metadata;
-// mod test_create_pool_for_school;
-// mod test_pool_creation;
-// mod test_pool_retrieval;
-// mod test_register_school;
-// mod test_issue_1455;
-// mod test_withdraw;
-// mod test_issue_1460;
-// mod test_issue_1459;
-// mod test_issue_1355_pool_state_completeness;
-// mod test_issue_1368_repeat_donor_aggregation;
-// mod test_issue_1358_donate_close_claim_ordering;
-// mod test_issue_1357_emergency_withdrawal_request_lifecycle;
-// mod test_issue_1371_emergency_withdraw_duplicate_requests;
-// mod test_issue_1352_set_pool_state_transitions;
-// mod test_issue_1351_close_pool_pending_claims;
-// mod test_issue_1353_grace_period_boundaries;
-// mod test_issue_1377_pool_deadline;
-// mod test_issue_1462_crowdfunding_token_event;
-// mod test_issue_1331_withdraw_unallocated_funds;
-// mod test_issue_1365_event_emission_ordering;
-
-// #[cfg(test)]
-// mod test_pool_disbursement_safety;
-// #[cfg(test)]
-// mod test_issue_1750_missing_pool_getters;
-// mod test_issue_1354_contract_error_variants;
-// mod test_issue_1356_milestone_struct_validation;
-// mod test_issue_1359_apply_approve_claim_flow;
-// mod test_issue_1369_duplicate_school_metadata_hash;
-// mod test_issue_1330_get_donor_count;
-// mod test_issue_1332_claim_protocol_fees;
-// mod test_issue_1333_creation_fee_config;
-// mod test_issue_1334_get_pool_metadata;
-// mod test_issue_1652_application_deadline;
-mod test_issue_1463_typed_withdraw_errors;
+// ─── Test modules ────────────────────────────────────────────────────────
+// Every `src/test_*.rs` file must be declared here under `#[cfg(test)]`;
+// `scripts/check_test_modules.sh` fails CI otherwise (issue #1815).
+#[cfg(test)]
 mod test;
-mod test_campaign_lifecycle;
-mod test_contract_initialization;
-mod test_issue_1287_pool_multisig;
-mod test_issue_1319_memory;
-mod test_issue_1480_claim_fee;
-mod test_issue_1478_campaign_enumeration;
-mod test_issue_1477_pool_school_relationship;
-mod test_issue_1467_create_pool_validation_panics;
-mod test_issue_1469_milestone_setup_panics;
-mod test_issue_1470_get_pool_omits_state;
-mod test_issue_1472_application_index_bounds;
-mod test_issue_1473_get_application_claimed_amount_consistency;
-mod test_issue_1482_pool_getter_missing_pool;
-mod test_issue_1483_crowdfunding_token_unset;
-mod test_issue_1484_create_campaign_with_fee;
-mod test_issue_1485_campaign_balance_alias;
-mod test_issue_1487_emergency_withdraw_amount_validation;
-mod test_get_max_description_length;
-mod test_issues;
+#[cfg(test)]
+mod test_support;
+#[cfg(test)]
 mod test_auth_bypass;
-mod test_numeric_overflow;
-mod test_timestamp_edge_cases;
-mod test_token_transfer_errors;
-mod test_get_total_raised;
-mod test_is_school_registered;
-mod test_get_school_metadata;
+#[cfg(test)]
+mod test_campaign_lifecycle;
+#[cfg(test)]
+mod test_contract_initialization;
+#[cfg(test)]
 mod test_create_pool_for_school;
-mod test_pool_creation;
-mod test_pool_retrieval;
-mod test_register_school;
-mod test_issue_1455;
-mod test_withdraw;
-mod test_issue_1460;
-mod test_issue_1459;
-mod test_issue_1355_pool_state_completeness;
-mod test_issue_1368_repeat_donor_aggregation;
-mod test_issue_1358_donate_close_claim_ordering;
-mod test_issue_1357_emergency_withdrawal_request_lifecycle;
-mod test_issue_1371_emergency_withdraw_duplicate_requests;
-mod test_issue_1352_set_pool_state_transitions;
-mod test_issue_1351_close_pool_pending_claims;
-mod test_issue_1353_grace_period_boundaries;
-mod test_issue_1377_pool_deadline;
-mod test_issue_1462_crowdfunding_token_event;
+#[cfg(test)]
+mod test_get_max_description_length;
+#[cfg(test)]
+mod test_get_school_metadata;
+#[cfg(test)]
+mod test_get_total_raised;
+#[cfg(test)]
+mod test_is_school_registered;
+#[cfg(test)]
+mod test_issue_1287_pool_multisig;
+#[cfg(test)]
+mod test_issue_1319_memory;
+#[cfg(test)]
+mod test_issue_1330_get_donor_count;
+#[cfg(test)]
 mod test_issue_1331_withdraw_unallocated_funds;
+#[cfg(test)]
+mod test_issue_1332_claim_protocol_fees;
+#[cfg(test)]
+mod test_issue_1333_creation_fee_config;
+#[cfg(test)]
+mod test_issue_1334_get_pool_metadata;
+#[cfg(test)]
+mod test_issue_1351_close_pool_pending_claims;
+#[cfg(test)]
+mod test_issue_1352_set_pool_state_transitions;
+#[cfg(test)]
+mod test_issue_1353_grace_period_boundaries;
+#[cfg(test)]
+mod test_issue_1354_contract_error_variants;
+#[cfg(test)]
+mod test_issue_1355_pool_state_completeness;
+#[cfg(test)]
+mod test_issue_1356_milestone_struct_validation;
+#[cfg(test)]
+mod test_issue_1357_emergency_withdrawal_request_lifecycle;
+#[cfg(test)]
+mod test_issue_1358_donate_close_claim_ordering;
+#[cfg(test)]
+mod test_issue_1359_apply_approve_claim_flow;
+#[cfg(test)]
 mod test_issue_1365_event_emission_ordering;
-
+#[cfg(test)]
+mod test_issue_1368_repeat_donor_aggregation;
+#[cfg(test)]
+mod test_issue_1369_duplicate_school_metadata_hash;
+#[cfg(test)]
+mod test_issue_1371_emergency_withdraw_duplicate_requests;
+#[cfg(test)]
+mod test_issue_1377_pool_deadline;
+#[cfg(test)]
+mod test_issue_1455;
+#[cfg(test)]
+mod test_issue_1459;
+#[cfg(test)]
+mod test_issue_1460;
+#[cfg(test)]
+mod test_issue_1462_crowdfunding_token_event;
+#[cfg(test)]
+mod test_issue_1463_typed_withdraw_errors;
+#[cfg(test)]
+mod test_issue_1467_create_pool_validation_panics;
+#[cfg(test)]
+mod test_issue_1469_milestone_setup_panics;
+#[cfg(test)]
+mod test_issue_1470_get_pool_omits_state;
+#[cfg(test)]
+mod test_issue_1472_application_index_bounds;
+#[cfg(test)]
+mod test_issue_1473_get_application_claimed_amount_consistency;
+#[cfg(test)]
+mod test_issue_1477_pool_school_relationship;
+#[cfg(test)]
+mod test_issue_1478_campaign_enumeration;
+#[cfg(test)]
+mod test_issue_1480_claim_fee;
+#[cfg(test)]
+mod test_issue_1482_pool_getter_missing_pool;
+#[cfg(test)]
+mod test_issue_1483_crowdfunding_token_unset;
+#[cfg(test)]
+mod test_issue_1484_create_campaign_with_fee;
+#[cfg(test)]
+mod test_issue_1485_campaign_balance_alias;
+#[cfg(test)]
+mod test_issue_1487_emergency_withdraw_amount_validation;
+#[cfg(test)]
+mod test_issue_1650_token_resolution;
+#[cfg(test)]
+mod test_issue_1652_application_deadline;
+#[cfg(test)]
+mod test_issue_1750_missing_pool_getters;
+#[cfg(test)]
+mod test_issues;
+#[cfg(test)]
+mod test_numeric_overflow;
+#[cfg(test)]
+mod test_pool_creation;
 #[cfg(test)]
 mod test_pool_disbursement_safety;
 #[cfg(test)]
-mod test_issue_1750_missing_pool_getters;
-mod test_issue_1354_contract_error_variants;
-mod test_issue_1356_milestone_struct_validation;
-mod test_issue_1359_apply_approve_claim_flow;
-mod test_issue_1369_duplicate_school_metadata_hash;
-mod test_issue_1330_get_donor_count;
-mod test_issue_1332_claim_protocol_fees;
-mod test_issue_1333_creation_fee_config;
-mod test_issue_1334_get_pool_metadata;
-mod test_issue_1650_token_resolution;
-
-
-mod test_issue_1652_application_deadline;
+mod test_pool_retrieval;
+#[cfg(test)]
+mod test_register_school;
+#[cfg(test)]
+mod test_timestamp_edge_cases;
+#[cfg(test)]
+mod test_token_transfer_errors;
+#[cfg(test)]
+mod test_withdraw;

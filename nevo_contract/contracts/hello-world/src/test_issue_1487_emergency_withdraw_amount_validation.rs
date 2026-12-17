@@ -37,7 +37,7 @@ fn setup_pool_with_admin(env: &Env, client: &ContractClient) -> (u32, Address, A
         &creator,
         &String::from_str(env, "Emergency Amount Test Pool"),
         &String::from_str(env, "Tests for issue #1487 amount validation"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
     (pool_id, admin, creator)
@@ -64,7 +64,7 @@ fn test_request_emergency_withdraw_amount_exceeding_collected_accepted_then_exec
     let token = create_token(&env, collected_amount, &donor);
     client.donate_with_token(&pool_id, &donor, &token, &collected_amount);
 
-    assert_eq!(client.get_pool(&pool_id).3, collected_amount as u128);
+    assert_eq!(client.get_pool(&pool_id).3, collected_amount as i128);
 
     // Request an amount larger than both pool.collected and contract token balance.
     let excessive_amount: i128 = 500_000_000;
@@ -116,7 +116,7 @@ fn test_request_emergency_withdraw_exceeding_zero_collected_succeeds_if_contract
     let client = ContractClient::new(&env, &contract_id);
 
     let (pool_id, admin, _) = setup_pool_with_admin(&env, &client);
-    assert_eq!(client.get_pool(&pool_id).3, 0u128);
+    assert_eq!(client.get_pool(&pool_id).3, 0i128);
 
     let unrecorded_balance: i128 = 250_000_000;
     let token = create_token(&env, unrecorded_balance, &contract_id);

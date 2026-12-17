@@ -209,27 +209,28 @@ fn test_checked_add_i128_prevents_silent_wrapping() {
     assert_eq!(max.checked_add(i128::MAX), None);
 }
 
-/// Amounts above i128::MAX are rejected with the typed AmountOverflow error
-/// instead of being silently wrapped by an `as` cast.
+/// A donation that would push `collected` past i128::MAX is rejected with the
+/// typed AmountOverflow error instead of wrapping or trapping.
 #[test]
-#[should_panic(expected = "Error(Contract, #")] 
-fn test_amount_above_i128_max_rejected() {
+#[should_panic(expected = "Error(Contract, #34)")]
+fn test_donation_overflowing_collected_rejected() {
     let env = Env::default();
     env.mock_all_auths();
     let contract_id = env.register(Contract, ());
     let client = ContractClient::new(&env, &contract_id);
 
     let donor = Address::generate(&env);
-    let (pool_id, _) = new_pool(&env, &client, 1_000i128);
+    // Goal is i128::MAX so the first donation leaves the pool Active.
+    let (pool_id, _) = new_pool(&env, &client, i128::MAX);
 
-    // u128 value that does not fit in i128 must be rejected, not wrapped.
-    client.donate(&pool_id, &donor, &(i128::MAX as u128 + 1));
+    client.donate(&pool_id, &donor, &(i128::MAX - 1));
+    client.donate(&pool_id, &donor, &2i128);
 }
 
-/// A goal above i128::MAX is rejected at pool creation with AmountOverflow.
+/// A negative goal is rejected at pool creation with InvalidPoolTarget.
 #[test]
-#[should_panic(expected = "Error(Contract, #")]
-fn test_goal_above_i128_max_rejected() {
+#[should_panic(expected = "Error(Contract, #18)")]
+fn test_negative_goal_rejected() {
     let env = Env::default();
     env.mock_all_auths();
     let contract_id = env.register(Contract, ());
@@ -240,7 +241,7 @@ fn test_goal_above_i128_max_rejected() {
         &creator,
         &String::from_str(&env, "Pool"),
         &String::from_str(&env, "Test"),
-        &(i128::MAX as u128 + 1),
+        &-1i128,
         &100_000u64,
     );
 }
@@ -249,9 +250,9 @@ fn test_goal_above_i128_max_rejected() {
 // (3) Contribution sum limits
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// The largest representable u128 contribution is accepted and recorded accurately.
+/// The largest representable i128 contribution is accepted and recorded accurately.
 #[test]
-fn test_max_u128_contribution_recorded_exactly() {
+fn test_max_i128_contribution_recorded_exactly() {
     let env = Env::default();
     env.mock_all_auths();
     let contract_id = env.register(Contract, ());

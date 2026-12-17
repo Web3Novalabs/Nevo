@@ -16,7 +16,7 @@ fn create_pool_with(env: &Env, title: &str, description: &str) -> u32 {
         &Address::generate(env),
         &String::from_str(env, title),
         &String::from_str(env, description),
-        &1_000_000u128,
+        &1_000_000i128,
         &200_000u64,
     )
 }

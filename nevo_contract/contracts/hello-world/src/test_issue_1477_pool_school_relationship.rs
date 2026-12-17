@@ -28,7 +28,7 @@ fn test_create_pool_for_school_links_exact_school_address() {
         &creator,
         &String::from_str(&env, "Linked Pool"),
         &String::from_str(&env, "Immediate link check"),
-        &1_000_000u128,
+        &1_000_000i128,
         &school,
         &200_000u64,
     );
@@ -60,7 +60,7 @@ fn test_create_pool_for_school_allows_any_registered_school() {
         &creator,
         &String::from_str(&env, "Other School Pool"),
         &String::from_str(&env, "Creator is not the school"),
-        &1_000_000u128,
+        &1_000_000i128,
         &school_b,
         &200_000u64,
     );

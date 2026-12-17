@@ -4,18 +4,41 @@
 //! `approved_amount`, not the pool goal.
 
 use super::*;
-use soroban_sdk::{testutils::Address as _, vec, Address, BytesN, Env, String};
+use soroban_sdk::{testutils::Address as _, vec, Address, BytesN, Env, IntoVal, String};
 
-const GOAL: u128 = 1_000_000;
+const GOAL: i128 = 1_000_000;
 
-const APPROVED_AMOUNT: u128 = 600_000;
+const APPROVED_AMOUNT: i128 = 600_000;
+
+/// The contract exposes no public entrypoint that sets an application's
+/// `approved_amount` (it stays 0 until the first claim), so milestone setup
+/// cannot be reached through the public API alone. Seed the value directly in
+/// contract storage so the milestone validation itself can be exercised.
+fn seed_approved_amount(
+    env: &Env,
+    contract_id: &Address,
+    pool_id: u32,
+    student: &Address,
+    approved_amount: i128,
+) {
+    env.as_contract(contract_id, || {
+        let key = (
+            Symbol::new(env, CLAIMED_AMOUNT_PREFIX),
+            pool_id,
+            student.clone(),
+        );
+        let mut application: Application = env.storage().persistent().get(&key).unwrap();
+        application.approved_amount = approved_amount;
+        env.storage().persistent().set(&key, &application);
+    });
+}
 
 /// Creates a school-linked pool with `GOAL` and an application approved for
 /// `approved_amount`, so `setup_application_milestones` reaches its milestone
 /// checks against the student's approved amount.
 fn setup_approved_application(
     env: &Env,
-    approved_amount: u128,
+    approved_amount: i128,
 ) -> (ContractClient<'_>, u32, Address, Address) {
     let contract_id = env.register(Contract, ());
     let client = ContractClient::new(env, &contract_id);
@@ -38,7 +61,7 @@ fn setup_approved_application(
     // approve_application currently fails with Error(Auth, ExistingValue)
     // (school auth is required twice), so approve via set_application_status.
     client.set_application_status(&school, &pool_id, &student, &ApplicationStatus::Approved);
-    client.set_approved_amount(&school, &pool_id, &student, &approved_amount);
+    seed_approved_amount(env, &contract_id, pool_id, &student, approved_amount);
 
     (client, pool_id, student, school)
 }
@@ -50,11 +73,11 @@ fn test_setup_milestones_empty_list_panics() {
     env.mock_all_auths();
     let (client, pool_id, student, school) = setup_approved_application(&env, APPROVED_AMOUNT);
 
-    client.setup_application_milestones(&school, &pool_id, &student, &Vec::new(&env));
+    client.setup_application_milestones(&pool_id, &student, &Vec::new(&env));
 }
 
 #[test]
-#[should_panic(expected = "Milestone total must equal approved amount")]
+#[should_panic(expected = "Error(Contract, #35)")]
 fn test_setup_milestones_sum_one_below_approved_amount_panics() {
     let env = Env::default();
     env.mock_all_auths();
@@ -69,11 +92,11 @@ fn test_setup_milestones_sum_one_below_approved_amount_panics() {
             amount: APPROVED_AMOUNT / 2 - 1,
         },
     ];
-    client.setup_application_milestones(&school, &pool_id, &student, &milestones);
+    client.setup_application_milestones(&pool_id, &student, &milestones);
 }
 
 #[test]
-#[should_panic(expected = "Milestone total must equal approved amount")]
+#[should_panic(expected = "Error(Contract, #35)")]
 fn test_setup_milestones_sum_one_above_approved_amount_panics() {
     let env = Env::default();
     env.mock_all_auths();
@@ -88,11 +111,11 @@ fn test_setup_milestones_sum_one_above_approved_amount_panics() {
             amount: APPROVED_AMOUNT / 2 + 1,
         },
     ];
-    client.setup_application_milestones(&school, &pool_id, &student, &milestones);
+    client.setup_application_milestones(&pool_id, &student, &milestones);
 }
 
 #[test]
-#[should_panic(expected = "Milestone total must equal approved amount")]
+#[should_panic(expected = "Error(Contract, #35)")]
 fn test_setup_milestones_sum_equal_to_pool_goal_panics() {
     let env = Env::default();
     env.mock_all_auths();
@@ -105,7 +128,7 @@ fn test_setup_milestones_sum_equal_to_pool_goal_panics() {
         Milestone { amount: GOAL / 2 },
         Milestone { amount: GOAL / 2 },
     ];
-    client.setup_application_milestones(&school, &pool_id, &student, &milestones);
+    client.setup_application_milestones(&pool_id, &student, &milestones);
     client.setup_application_milestones(&pool_id, &student, &milestones);
 }
 
@@ -137,7 +160,7 @@ fn test_two_students_share_pool_with_own_milestones() {
 
     // Second student in the same pool, approved for a different amount.
     let student_b = Address::generate(&env);
-    let approved_b: u128 = 300_000;
+    let approved_b: i128 = 300_000;
     client.apply_to_pool(
         &pool_id,
         &student_b,
@@ -149,7 +172,7 @@ fn test_two_students_share_pool_with_own_milestones() {
         &student_b,
         &ApplicationStatus::Approved,
     );
-    client.set_approved_amount(&school, &pool_id, &student_b, &approved_b);
+    seed_approved_amount(&env, &client.address, pool_id, &student_b, approved_b);
 
     let milestones_a = vec![
         &env,
@@ -178,7 +201,7 @@ fn test_two_students_share_pool_with_own_milestones() {
 }
 
 #[test]
-#[should_panic(expected = "Milestone amount overflow")]
+#[should_panic(expected = "Error(Contract, #34)")]
 fn test_setup_milestones_sum_overflow_panics() {
     let env = Env::default();
     env.mock_all_auths();
@@ -186,10 +209,10 @@ fn test_setup_milestones_sum_overflow_panics() {
 
     let milestones = vec![
         &env,
-        Milestone { amount: u128::MAX },
+        Milestone { amount: i128::MAX },
         Milestone { amount: 1 },
     ];
-    client.setup_application_milestones(&school, &pool_id, &student, &milestones);
+    client.setup_application_milestones(&pool_id, &student, &milestones);
 }
 
 #[test]
@@ -215,5 +238,5 @@ fn test_student_alone_cannot_setup_milestones() {
         Milestone { amount: GOAL / 2 },
         Milestone { amount: GOAL / 2 },
     ];
-    client.setup_application_milestones(&student, &pool_id, &student, &milestones);
+    client.setup_application_milestones(&pool_id, &student, &milestones);
 }
