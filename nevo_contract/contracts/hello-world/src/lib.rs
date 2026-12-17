@@ -42,6 +42,8 @@ const APPLICATION_PREFIX: &str = "a_";
 const APPLICANT_PREFIX: &str = "ap_";
 const MILESTONES_PREFIX: &str = "milestones";
 const ADMIN_KEY: &str = "admin";
+// Issue #1681: global circuit breaker flag, kept in instance storage
+const PAUSED_KEY: &str = "paused";
 const SCHOOL_REG_PREFIX: &str = "school_reg";
 const POOL_SCHOOL_PREFIX: &str = "pool_school";
 const POOL_TOKEN_PREFIX: &str = "pool_token";
@@ -128,6 +130,9 @@ const EMERGENCY_WITHDRAWAL_REQUESTED: Symbol = symbol_short!("emerg_req");
 const EMERGENCY_WITHDRAWAL_EXECUTED: Symbol = symbol_short!("emerg_exe");
 // Issue #1657: upgrade + versioning
 const CONTRACT_UPGRADED: Symbol = symbol_short!("upgraded");
+// Issue #1681: global circuit breaker
+const CONTRACT_PAUSED: Symbol = symbol_short!("paused");
+const CONTRACT_UNPAUSED: Symbol = symbol_short!("unpaused");
 // Issue #1661: milestone release tracking
 const MILESTONE_RELEASED: Symbol = symbol_short!("mile_rel");
 
@@ -223,7 +228,12 @@ pub enum ContractError {
     Insolvency = 37,
     /// `withdraw_unallocated_funds` called when no unallocated surplus remains.
     NoSurplusToWithdraw = 38,
-    CrowdfundingTokenNotSet = 36,
+    /// Neither a pool token nor the global crowdfunding token is configured.
+    CrowdfundingTokenNotSet = 39,
+    /// The contract is globally paused by the admin.
+    ContractPaused = 60,
+    /// `unpause` called while the contract is not paused.
+    ContractNotPaused = 61,
 }
 
 // Helper functions for timestamp/deadline edge-case tests
@@ -463,6 +473,44 @@ fn require_pool_exists(env: &Env, pool_id: u32) {
     }
 }
 
+/// Whether the admin has paused the whole contract.
+fn contract_paused(env: &Env) -> bool {
+    env.storage()
+        .instance()
+        .get::<_, bool>(&Symbol::new(env, PAUSED_KEY))
+        .unwrap_or(false)
+}
+
+/// Circuit breaker (#1681). Every state-changing entry point calls this first,
+/// except `pause`, `unpause`, `upgrade` and the emergency withdrawal pair,
+/// which the admin needs to recover from an incident.
+fn require_not_paused(env: &Env) {
+    if contract_paused(env) {
+        env.panic_with_error(ContractError::ContractPaused);
+    }
+}
+
+/// Authorize `admin` against the stored admin and store the pause flag.
+fn set_paused(env: &Env, admin: &Address, paused: bool) {
+    admin.require_auth();
+
+    let stored_admin: Address = env
+        .storage()
+        .instance()
+        .get::<_, Address>(&Symbol::new(env, ADMIN_KEY))
+        .unwrap_or_else(|| env.panic_with_error(ContractError::AdminNotSet));
+    if stored_admin != *admin {
+        env.panic_with_error(ContractError::UnauthorizedAdmin);
+    }
+
+    env.storage()
+        .instance()
+        .set(&Symbol::new(env, PAUSED_KEY), &paused);
+    extend_instance_ttl(env);
+}
+
+/// Total claimed from a pool by all its students, before the 1% protocol fee
+/// is taken out, so it includes the fees.
 fn pool_claimed(env: &Env, pool_id: u32) -> i128 {
     let storage = env.storage().persistent();
     let total_key = (Symbol::new(env, POOL_CLAIMED_PREFIX), pool_id);
@@ -530,6 +578,7 @@ pub struct Contract;
 impl Contract {
     /// Set the platform admin address.
     pub fn set_admin(env: Env, admin: Address) {
+        require_not_paused(&env);
         admin.require_auth();
         let admin_key = Symbol::new(&env, ADMIN_KEY);
         env.storage().instance().set(&admin_key, &admin);
@@ -537,6 +586,43 @@ impl Contract {
 
         // Issue #954: emit admin-set event
         env.events().publish((ADMIN_SET,), admin.clone());
+    }
+
+    /// Pause the whole contract (circuit breaker, issue #1681).
+    ///
+    /// While paused, state-changing entry points fail with
+    /// `ContractError::ContractPaused`. Getters keep working, and so do
+    /// [`Contract::unpause`], [`Contract::upgrade`] and the emergency
+    /// withdrawal functions. [`Contract::set_admin`] is blocked as well, so the
+    /// admin role cannot change hands during an incident.
+    ///
+    /// # Panics
+    /// - `ContractError::AdminNotSet` if no admin has been configured
+    /// - `ContractError::UnauthorizedAdmin` if `admin` is not the stored admin
+    /// - `ContractError::ContractPaused` if the contract is already paused
+    pub fn pause(env: Env, admin: Address) {
+        require_not_paused(&env);
+        set_paused(&env, &admin, true);
+        env.events().publish((CONTRACT_PAUSED,), admin);
+    }
+
+    /// Resume normal operation after [`Contract::pause`].
+    ///
+    /// # Panics
+    /// - `ContractError::AdminNotSet` if no admin has been configured
+    /// - `ContractError::UnauthorizedAdmin` if `admin` is not the stored admin
+    /// - `ContractError::ContractNotPaused` if the contract is not paused
+    pub fn unpause(env: Env, admin: Address) {
+        if !contract_paused(&env) {
+            env.panic_with_error(ContractError::ContractNotPaused);
+        }
+        set_paused(&env, &admin, false);
+        env.events().publish((CONTRACT_UNPAUSED,), admin);
+    }
+
+    /// Return whether the whole contract is paused.
+    pub fn is_paused(env: Env) -> bool {
+        contract_paused(&env)
     }
 
     /// Register a school's on-chain identity mapping.
@@ -547,6 +633,7 @@ impl Contract {
     /// `school_addr`. Registering an already-registered school overwrites its
     /// metadata hash, allowing efficient in-place updates.
     pub fn register_school(env: Env, school_addr: Address, metadata_hash: BytesN<32>) {
+        require_not_paused(&env);
         let admin_key = Symbol::new(&env, ADMIN_KEY);
         let admin: Address = env
             .storage()
@@ -596,6 +683,7 @@ impl Contract {
         goal: i128,
         application_deadline: u64,
     ) -> u32 {
+        require_not_paused(&env);
         if title.len() == 0 {
             env.panic_with_error(ContractError::InvalidPoolName);
         }
@@ -670,6 +758,7 @@ impl Contract {
         school: Address,
         application_deadline: u64,
     ) -> u32 {
+        require_not_paused(&env);
         creator.require_auth();
 
         if !Self::is_school_registered(env.clone(), school.clone()) {
@@ -724,6 +813,7 @@ impl Contract {
         required_signatures: u32,
         signers: Vec<Address>,
     ) {
+        require_not_paused(&env);
         let pool: Pool = env
             .storage()
             .persistent()
@@ -789,6 +879,7 @@ impl Contract {
 
     /// Configure the token accepted by token-backed donations for a pool.
     pub fn set_pool_token(env: Env, pool_id: u32, token_address: Address) {
+        require_not_paused(&env);
         let pool: Pool = env
             .storage()
             .persistent()
@@ -915,6 +1006,7 @@ impl Contract {
     ///
     /// **Note:** This function does **not** require donor authentication (`donor.require_auth()`) and only updates internal accounting. It does not perform a token transfer. Use `donate_with_token()` for token-backed donations that include donor auth.
     pub fn donate(env: Env, pool_id: u32, donor: Address, amount: i128) {
+        require_not_paused(&env);
         let pool: Pool = env
             .storage()
             .persistent()
@@ -1089,6 +1181,7 @@ impl Contract {
 
     /// Close a donation pool.
     pub fn close_pool(env: Env, pool_id: u32) {
+        require_not_paused(&env);
         let pool: Pool = env
             .storage()
             .persistent()
@@ -1214,6 +1307,7 @@ impl Contract {
     /// - `ContractError::DuplicateApplication` if the student has already applied to this pool
     /// - `ContractError::CampaignExpired` if the application deadline has passed
     pub fn apply_to_pool(env: Env, pool_id: u32, student: Address, application_data: String) {
+        require_not_paused(&env);
         student.require_auth();
 
         let pool: Pool = env
@@ -1312,6 +1406,7 @@ impl Contract {
         student: Address,
         approved: bool,
     ) {
+        require_not_paused(&env);
         school.require_auth();
 
         let pool: Pool = env
@@ -1372,6 +1467,7 @@ impl Contract {
     /// - `ContractError::InvalidStatusTransition` if the application is not
     ///   `Approved` or the student has already claimed funds
     pub fn revoke_application(env: Env, pool_id: u32, school: Address, student: Address) {
+        require_not_paused(&env);
         school.require_auth();
 
         let applicant_key = (
@@ -1415,6 +1511,7 @@ impl Contract {
         student: Address,
         milestones: Vec<Milestone>,
     ) {
+        require_not_paused(&env);
         let _pool: Pool = env
             .storage()
             .persistent()
@@ -1519,6 +1616,7 @@ impl Contract {
     /// - `"Milestone index out of bounds"` if `index` is not a valid milestone
     /// - `"Milestone already released"` if the milestone was already released
     pub fn release_milestone(env: Env, pool_id: u32, school: Address, student: Address, index: u32) {
+        require_not_paused(&env);
         school.require_auth();
 
         let _pool: Pool = env
@@ -1601,6 +1699,7 @@ impl Contract {
         student: Address,
         indexes: Vec<u32>,
     ) {
+        require_not_paused(&env);
         for i in 0..indexes.len() {
             Self::release_milestone(
                 env.clone(),
@@ -1650,6 +1749,7 @@ impl Contract {
         student: Address,
         status: ApplicationStatus,
     ) {
+        require_not_paused(&env);
         caller.require_auth();
         let linked_school = Self::get_pool_school(env.clone(), pool_id);
         let admin_key = Symbol::new(&env, ADMIN_KEY);
@@ -1773,6 +1873,7 @@ impl Contract {
     /// - `ContractError::Insolvency` if locked > collected
     /// - `ContractError::NoSurplusToWithdraw` if surplus == 0
     pub fn withdraw_unallocated_funds(env: Env, pool_id: u32, token_address: Address) {
+        require_not_paused(&env);
         let mut pool: Pool = env
             .storage()
             .persistent()
@@ -1867,7 +1968,9 @@ impl Contract {
     /// - `ContractError::ApplicationNotApproved` if status != "Approved"
     /// - `ContractError::PoolIsClosed` if the pool is closed
     /// - `ContractError::InvalidPoolState` if the pool is cancelled or disbursed
-    /// - `ContractError::OverdrawAttempt` if the claim exceeds the pool's unclaimed funds
+    /// - `ContractError::OverdrawAttempt` if the claim would take the total
+    ///   claimed by all of the pool's students, fees included, above
+    ///   `pool.collected`
     /// - `ContractError::TokenTransferFailed` if a configured pool token does not match
     pub fn claim_funds(
         env: Env,
@@ -1876,6 +1979,7 @@ impl Contract {
         claim_amount: i128,
         token_address: Address,
     ) {
+        require_not_paused(&env);
         student.require_auth();
 
         if claim_amount <= 0 {
@@ -1946,6 +2050,9 @@ impl Contract {
             env.panic_with_error(ContractError::MilestonesNotReleased);
         }
 
+        // Issue #1647: cap the claims of all students together. The protocol fee
+        // is taken out of `claim_amount`, so counting the full amount covers
+        // both the payout and the fee.
         let pool_total = pool_claimed(&env, pool_id)
             .checked_add(claim_amount)
             .filter(|total| *total <= pool.collected)
@@ -1955,7 +2062,11 @@ impl Contract {
         let net_transfer = claim_amount - fee;
         let storage = env.storage().persistent();
         let unclaimed_fees_key = Symbol::new(&env, UNCLAIMED_FEES);
-        let current_fees: i128 = storage.get(&unclaimed_fees_key).unwrap_or(0);
+        let unclaimed_fees = storage
+            .get::<_, i128>(&unclaimed_fees_key)
+            .unwrap_or(0)
+            .checked_add(fee)
+            .unwrap_or_else(|| env.panic_with_error(ContractError::AmountOverflow));
 
         application.amount_claimed = student_total;
         storage.set(&app_key, &application);
@@ -1963,7 +2074,7 @@ impl Contract {
         let pool_claimed_key = (Symbol::new(&env, POOL_CLAIMED_PREFIX), pool_id);
         storage.set(&pool_claimed_key, &pool_total);
         extend_persistent_ttl(&env, &pool_claimed_key);
-        storage.set(&unclaimed_fees_key, &(current_fees + fee));
+        storage.set(&unclaimed_fees_key, &unclaimed_fees);
         extend_persistent_ttl(&env, &unclaimed_fees_key);
 
         let token_client = token::Client::new(&env, &token_address);
@@ -1990,6 +2101,7 @@ impl Contract {
     /// - `ContractError::UnauthorizedAdmin` if the caller is not the stored admin address
     /// - `ContractError::NoUnclaimedFees` if there are no accumulated fees to claim
     pub fn claim_protocol_fees(env: Env, admin: Address, token_address: Address) -> i128 {
+        require_not_paused(&env);
         admin.require_auth();
 
         // Verify caller is the protocol admin
@@ -2043,6 +2155,7 @@ impl Contract {
     /// - `ContractError::UnauthorizedAdmin` if `admin` does not match the stored admin
     /// - `ContractError::InvalidFee` if `fee` is negative
     pub fn set_creation_fee(env: Env, admin: Address, fee: i128) {
+        require_not_paused(&env);
         admin.require_auth();
 
         let admin_key = Symbol::new(&env, ADMIN_KEY);
@@ -2097,6 +2210,7 @@ impl Contract {
     /// - `ContractError::InvalidRefundDeadline` if the deadline precedes the
     ///   pool's funding deadline
     pub fn set_pool_deadline(env: Env, pool_id: u32, deadline: u32) {
+        require_not_paused(&env);
         let _pool: Pool = env
             .storage()
             .persistent()
@@ -2189,6 +2303,7 @@ impl Contract {
     /// - `ContractError::PoolNotExpired` if the deadline has not passed (or grace not elapsed)
     /// - `ContractError::NoContributionToRefund` if the donor has no recorded contribution
     pub fn refund_donation(env: Env, pool_id: u32, donor: Address, token_address: Address) {
+        require_not_paused(&env);
         donor.require_auth();
 
         let mut pool: Pool = env
@@ -2281,6 +2396,7 @@ impl Contract {
         token_address: Address,
         amount: i128,
     ) {
+        require_not_paused(&env);
         donor.require_auth();
 
         let pool: Pool = env
@@ -2467,6 +2583,7 @@ impl Contract {
 
     // Mock function to set pool state for testing
     pub fn set_pool_state(env: Env, pool_id: u32, state: PoolState) {
+        require_not_paused(&env);
         let mut pool: Pool = env
             .storage()
             .persistent()
@@ -2510,6 +2627,7 @@ impl Contract {
         application_deadline: u64,
         fee_token: Address,
     ) -> u32 {
+        require_not_paused(&env);
         creator.require_auth();
 
         let fee = Self::get_creation_fee(env.clone());
@@ -2545,6 +2663,7 @@ impl Contract {
         application_deadline: u64,
         fee_token: Address,
     ) -> u32 {
+        require_not_paused(&env);
         Self::create_pool_with_fee(
             env,
             creator,
@@ -2590,6 +2709,7 @@ impl Contract {
     /// - `ContractError::UnauthorizedAdmin` if `admin` does not match the stored admin
     /// - `"InvalidTokenAddress"` if token address is invalid (e.g. contract's own address)
     pub fn set_crowdfunding_token(env: Env, admin: Address, token: Address) {
+        require_not_paused(&env);
         admin.require_auth();
 
         let admin_key = Symbol::new(&env, ADMIN_KEY);
@@ -2832,6 +2952,14 @@ mod test_issue_1332_claim_protocol_fees;
 mod test_issue_1333_creation_fee_config;
 mod test_issue_1334_get_pool_metadata;
 mod test_issue_1650_token_resolution;
-
-
 mod test_issue_1652_application_deadline;
+#[cfg(test)]
+mod test_claim_support;
+#[cfg(test)]
+mod test_issue_1130_cancelled_pool_claim;
+#[cfg(test)]
+mod test_issue_1647_pool_claim_cap;
+#[cfg(test)]
+mod test_issue_1680_accounting_invariants;
+#[cfg(test)]
+mod test_issue_1681_global_pause;

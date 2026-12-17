@@ -45,6 +45,9 @@ These errors are encoded as numeric codes and returned via `env.panic_with_error
 | 27 | `EmergencyWithdrawalAlreadyRequested` | 409 | An emergency withdrawal request is already pending for this pool |
 | 28 | `TokenTransferFailed` | 502 | Token transfer between contract and account failed |
 | 29 | `InvalidTokenAddress` | 400 | Provided token address is invalid or not a valid contract address |
+| 39 | `CrowdfundingTokenNotSet` | 503 | Neither a pool token nor the global crowdfunding token is configured |
+| 60 | `ContractPaused` | 503 | The admin has paused the whole contract; retry after `is_paused()` returns false |
+| 61 | `ContractNotPaused` | 409 | `unpause()` called while the contract is not paused |
 
 > **Note on codes 24 and 26/27:** `TokenTransferFailed` and `InvalidTokenAddress` previously reused codes 21 and 24, which caused a Rust `E0081` duplicate-discriminant compile error. They now use the next free codes, 28 and 29. If you have persisted or hard-coded the old values, migrate: `TokenTransferFailed` 21 → 28, `InvalidTokenAddress` 24 → 29. Code 24 is no longer emitted by the contract.
 
@@ -544,4 +547,4 @@ See the Contributing Guide for details.
 |---------|------|---------|
 | 1.0.0 | July 29, 2026 | Initial error catalogue creation |
 | 1.0.1 | — | Fixed duplicate discriminants: `TokenTransferFailed` moved 21 → 28, `InvalidTokenAddress` moved 24 → 29 (issue #1639). Documented codes 26, 27, 28, 29. |
-
+| 1.0.2 | — | Fixed duplicate discriminant: `CrowdfundingTokenNotSet` moved 36 → 39 (36 is `LockedFundsOverflow`). Added codes 60 and 61 for the global pause (issue #1681). |
