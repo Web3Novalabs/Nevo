@@ -1585,31 +1585,38 @@ fn test_full_refund_clears_donor_marker_and_redonation_counts_new_donor() {
         &String::from_str(&env, "Donor Marker Pool"),
         &String::from_str(&env, "Donor marker reset"),
         &1_000_000_000i128,
-        &100_000u64,
+        &100u64,
     );
 
     let donation_amount: i128 = 500_000_000;
     let token_address = create_token(&env, donation_amount, &contract_id);
+    let admin = Address::generate(&env);
+    client.set_admin(&admin);
+    client.set_crowdfunding_token(&admin, &token_address);
     client.donate(&pool_id, &donor, &(donation_amount as i128));
     assert_eq!(client.get_donor_count(&pool_id), 1);
 
     // Set deadline 100 ledgers ahead, then advance past the grace period.
     let current = env.ledger().sequence();
-    let deadline = current + 100;
+    let deadline = current + 20;
     client.set_pool_deadline(&pool_id, &deadline);
-    advance_ledger(&env, 100 + 17_280 + 1);
+    advance_ledger(&env, 20 + 17_280 + 1);
 
     // Full refund clears the contribution and the donor marker.
     client.refund_donation(&pool_id, &donor, &token_address);
     assert_eq!(client.get_contribution(&pool_id, &donor), 0i128);
 
-    // Re-donation must count as a new donor.
-    client.donate(&pool_id, &donor, &100_000_000i128);
     assert_eq!(
         client.get_donor_count(&pool_id),
-        2,
-        "re-donation after a full refund must count as a new donor"
+        0,
+        "a full refund removes the donor from the current count"
     );
+
+    // Re-donation counts the donor as a current donor again, but not as a new
+    // lifetime donor.
+    client.donate(&pool_id, &donor, &100_000_000i128);
+    assert_eq!(client.get_donor_count(&pool_id), 1);
+    assert_eq!(client.get_lifetime_donor_count(&pool_id), 1);
 }
 
 // ============= READ GETTER TESTS (#1679) =============

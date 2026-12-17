@@ -540,6 +540,8 @@ export class SyncService implements OnModuleInit {
    * - `topic[1]` — The on-chain pool identifier (`contractPoolId`).
    * - `value[0]` — Wallet address of the donor (`donorWallet`).
    * - `value[1]` — Refunded amount in base units (`amount`).
+   * - `value[2]` — Donor count after the refund (issue #1809). Optional: events
+   *   emitted by earlier contract versions omit it, and it is not read here.
    * - `txHash` — **Required** for refund events. If missing, the event is skipped with a warning.
    *
    * Decrements the pool's raised amount by the refunded amount and marks the

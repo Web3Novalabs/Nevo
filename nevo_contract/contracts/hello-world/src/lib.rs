@@ -30,6 +30,7 @@
 
 #![cfg_attr(not(test), no_std)]
 
+mod donors;
 mod validation;
 
 use soroban_sdk::{
@@ -948,24 +949,8 @@ impl Contract {
             (DONATION_MADE, pool_id),
             (donor.clone(), amount, new_collected),
         );
-        // Track unique donors
-        let donor_key = (pool_id, "donor", &donor);
-        if !env.storage().persistent().has(&donor_key) {
-            env.storage().persistent().set(&donor_key, &true);
-            extend_persistent_ttl(&env, &donor_key);
-            let count_key = (pool_id, "d_count");
-            let donor_count: u32 = env
-                .storage()
-                .persistent()
-                .get::<_, u32>(&count_key)
-                .unwrap_or(0);
-            env.storage()
-                .persistent()
-                .set(&count_key, &validation::checked_increment(&env, donor_count));
-            extend_persistent_ttl(&env, &count_key);
-        } else {
-            extend_persistent_ttl(&env, &donor_key);
-        }
+        // Track unique donors (current and lifetime)
+        donors::record_donor(&env, pool_id, &donor);
 
         // Track individual donor's total contribution
         let contrib_key = (pool_id, "contribution", &donor);
@@ -1145,22 +1130,36 @@ impl Contract {
             .unwrap_or(0)
     }
 
-    /// Get the number of unique donors for a pool.
+    /// Number of donors who currently have funds in the pool.
+    ///
+    /// A donor stops counting once they have fully refunded and counts again
+    /// if they donate afterwards. See [`get_lifetime_donor_count`] for the
+    /// number of distinct donors who ever contributed (issue #1809).
+    ///
+    /// # Panics
+    /// - `ContractError::PoolNotFound` if the pool does not exist
     pub fn get_donor_count(env: Env, pool_id: u32) -> u32 {
         // Verify the pool exists first (issue #1482: an existence check is
         // enough here, a full Pool read is not required).
         if !env.storage().persistent().has(&pool_id) {
             env.panic_with_error(ContractError::PoolNotFound);
         }
+        donors::current_count(&env, pool_id)
+    }
 
-        let count_key = (pool_id, "d_count");
-        let count = env
-            .storage()
-            .persistent()
-            .get::<_, u32>(&count_key)
-            .unwrap_or(0);
-        extend_persistent_ttl(&env, &count_key);
-        count
+    /// Number of distinct donors who have ever contributed to the pool,
+    /// including donors that have since been fully refunded. Never decreases.
+    ///
+    /// Pools that received donations before this counter existed report only
+    /// donors seen since the upgrade.
+    ///
+    /// # Panics
+    /// - `ContractError::PoolNotFound` if the pool does not exist
+    pub fn get_lifetime_donor_count(env: Env, pool_id: u32) -> u32 {
+        if !env.storage().persistent().has(&pool_id) {
+            env.panic_with_error(ContractError::PoolNotFound);
+        }
+        donors::lifetime_count(&env, pool_id)
     }
 
     /// Get the total contribution of a specific donor to a specific pool.
@@ -2190,6 +2189,11 @@ impl Contract {
     ///      (`current_ledger >= deadline + REFUND_GRACE_PERIOD_LEDGERS`).
     ///   3. The pool is open and no student funds have been disbursed.
     ///
+    /// A refund is always for the donor's whole contribution, so it also
+    /// removes the donor from the current donor count (issue #1809), extends
+    /// the TTL of every entry it writes, and emits `don_refnd` with the updated
+    /// donor count as its third field.
+    ///
     /// # Panics
     /// - `ContractError::PoolNotFound` if pool_id is invalid
     /// - `ContractError::PoolIsClosed` if the pool is closed
@@ -2256,17 +2260,23 @@ impl Contract {
 
         // Clear the contribution record before transferring (re-entrancy guard)
         env.storage().persistent().set(&contrib_key, &0i128);
+        extend_persistent_ttl(&env, &contrib_key);
+
+        // A full refund leaves the donor with nothing in the pool: drop the
+        // donor flag and decrement the count (issue #1809).
+        let donor_count = donors::remove_donor(&env, pool_id, &donor);
 
         // Reduce pool collected amount
         pool.collected = pool.collected.saturating_sub(contribution);
         env.storage().persistent().set(&pool_id, &pool);
+        extend_persistent_ttl(&env, &pool_id);
 
         let token_client = token::Client::new(&env, &token_address);
         token_client.transfer(&env.current_contract_address(), &donor, &contribution);
 
         // Issue #954: emit donation-refund event
         env.events()
-            .publish((DONATION_REFUND, pool_id), (donor.clone(), contribution));
+            .publish((DONATION_REFUND, pool_id), (donor.clone(), contribution, donor_count));
     }
 
     /// Donate to a pool using a specific token.
@@ -2337,19 +2347,8 @@ impl Contract {
             (CONTRIBUTION, pool_id),
             (donor.clone(), amount, new_collected, true), // true = private contribution
         );
-        // Track unique donors
-        let donor_key = (pool_id, "donor", &donor);
-        if !env.storage().persistent().has(&donor_key) {
-            env.storage().persistent().set(&donor_key, &true);
-            let donor_count: u32 = env
-                .storage()
-                .persistent()
-                .get::<_, u32>(&(pool_id, "d_count"))
-                .unwrap_or(0);
-            env.storage()
-                .persistent()
-                .set(&(pool_id, "d_count"), &validation::checked_increment(&env, donor_count));
-        }
+        // Track unique donors (current and lifetime)
+        donors::record_donor(&env, pool_id, &donor);
 
         // Track individual donor's total contribution
         let contrib_key = (pool_id, "contribution", &donor);
@@ -2795,6 +2794,8 @@ mod test_issue_1371_emergency_withdraw_duplicate_requests;
 mod test_issue_1377_pool_deadline;
 #[cfg(test)]
 mod test_issue_1455;
+#[cfg(test)]
+mod test_issue_1458;
 #[cfg(test)]
 mod test_issue_1459;
 #[cfg(test)]
