@@ -2750,17 +2750,25 @@ impl Contract {
 #[cfg(test)]
 mod test;
 #[cfg(test)]
-mod test_support;
-#[cfg(test)]
 mod test_auth_bypass;
 #[cfg(test)]
+mod test_campaign_balance;
+#[cfg(test)]
 mod test_campaign_lifecycle;
+#[cfg(test)]
+mod test_concurrent_campaigns;
+#[cfg(test)]
+mod test_concurrent_pools;
 #[cfg(test)]
 mod test_contract_initialization;
 #[cfg(test)]
 mod test_create_pool_for_school;
 #[cfg(test)]
+mod test_emergency_withdrawal_integration;
+#[cfg(test)]
 mod test_get_max_description_length;
+#[cfg(test)]
+mod test_get_pool_count_sequencing;
 #[cfg(test)]
 mod test_get_school_metadata;
 #[cfg(test)]
@@ -2768,7 +2776,55 @@ mod test_get_total_raised;
 #[cfg(test)]
 mod test_is_school_registered;
 #[cfg(test)]
+mod test_issue_1063_donor_count;
+#[cfg(test)]
+mod test_issue_1066_creation_fees;
+#[cfg(test)]
+mod test_issue_1067_refund_deadline;
+#[cfg(test)]
+mod test_issue_1108_refund_grace_period;
+#[cfg(test)]
+mod test_issue_1109_emergency_grace_period;
+#[cfg(test)]
+mod test_issue_1264_emergency_withdrawal_grace_period;
+#[cfg(test)]
+mod test_issue_1265_contribution_state_validation;
+#[cfg(test)]
+mod test_issue_1266_contribution_amount_validation;
+#[cfg(test)]
+mod test_issue_1267_contribution_metrics;
+#[cfg(test)]
+mod test_issue_1268_contribution_privacy;
+#[cfg(test)]
+mod test_issue_1270_campaign_contribution;
+#[cfg(test)]
+mod test_issue_1271_donor_count_accuracy;
+#[cfg(test)]
+mod test_issue_1272_crowdfunding_token;
+#[cfg(test)]
+mod test_issue_1273_creation_fee_validation;
+#[cfg(test)]
+mod test_issue_1274_creation_fees;
+#[cfg(test)]
+mod test_issue_1282_campaign_goal_getter;
+#[cfg(test)]
+mod test_issue_1283_campaign_total_raised;
+#[cfg(test)]
 mod test_issue_1287_pool_multisig;
+#[cfg(test)]
+mod test_issue_1288_pool_validation;
+#[cfg(test)]
+mod test_issue_1289_pool_metadata;
+#[cfg(test)]
+mod test_issue_1290_campaign_creation;
+#[cfg(test)]
+mod test_issue_1291_donation_token_validation;
+#[cfg(test)]
+mod test_issue_1293_donation_completion;
+#[cfg(test)]
+mod test_issue_1299_pool_lifecycle_integration;
+#[cfg(test)]
+mod test_issue_1313_gas_optimization;
 #[cfg(test)]
 mod test_issue_1319_memory;
 #[cfg(test)]
@@ -2779,10 +2835,6 @@ mod test_issue_1331_withdraw_unallocated_funds;
 mod test_issue_1332_claim_protocol_fees;
 #[cfg(test)]
 mod test_issue_1333_creation_fee_config;
-#[cfg(test)]
-mod test_issue_1814_input_bounds;
-#[cfg(test)]
-mod test_issue_1812_ttl_and_storage_tiers;
 #[cfg(test)]
 mod test_issue_1334_get_pool_metadata;
 #[cfg(test)]
@@ -2858,6 +2910,10 @@ mod test_issue_1652_application_deadline;
 #[cfg(test)]
 mod test_issue_1750_missing_pool_getters;
 #[cfg(test)]
+mod test_issue_1812_ttl_and_storage_tiers;
+#[cfg(test)]
+mod test_issue_1814_input_bounds;
+#[cfg(test)]
 mod test_issues;
 #[cfg(test)]
 mod test_numeric_overflow;
@@ -2869,6 +2925,8 @@ mod test_pool_disbursement_safety;
 mod test_pool_retrieval;
 #[cfg(test)]
 mod test_register_school;
+#[cfg(test)]
+mod test_support;
 #[cfg(test)]
 mod test_timestamp_edge_cases;
 #[cfg(test)]

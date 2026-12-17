@@ -21,7 +21,7 @@ fn test_stress_create_100_campaigns() {
             &creator,
             &String::from_str(&env, "Campaign"),
             &String::from_str(&env, "Desc"),
-            &((i as u128 + 1) * 1_000_000),
+            &((i as i128 + 1) * 1_000_000),
             &100_000u64,
         );
         assert_eq!(pool_id, i + 1);
@@ -38,7 +38,7 @@ fn test_stress_all_campaigns_tracked() {
     let client = ContractClient::new(&env, &contract_id);
 
     let creator = Address::generate(&env);
-    let goal = 1_000_000u128;
+    let goal = 1_000_000i128;
 
     for _i in 0..100u32 {
         client.create_pool(
@@ -68,7 +68,7 @@ fn test_stress_independent_donation_tracking() {
     let client = ContractClient::new(&env, &contract_id);
 
     let creator = Address::generate(&env);
-    let goal = 10_000_000u128;
+    let goal = 10_000_000i128;
 
     for _i in 0..10u32 {
         client.create_pool(
@@ -82,13 +82,13 @@ fn test_stress_independent_donation_tracking() {
 
     for i in 1..=10u32 {
         let donor = Address::generate(&env);
-        let amount = (i as u128) * 1_000_000;
+        let amount = (i as i128) * 1_000_000;
         client.donate(&i, &donor, &amount);
         assert_eq!(client.get_total_raised(&i), amount);
     }
 
     for i in 1..=10u32 {
-        let expected = (i as u128) * 1_000_000;
+        let expected = (i as i128) * 1_000_000;
         assert_eq!(client.get_total_raised(&i), expected);
     }
 }
@@ -107,7 +107,7 @@ fn test_stress_performance_100_campaigns() {
             &creator,
             &String::from_str(&env, "Pool"),
             &String::from_str(&env, "Desc"),
-            &1_000_000u128,
+            &1_000_000i128,
             &100_000u64,
         );
     }
@@ -131,7 +131,7 @@ fn test_stress_memory_usage_100_campaigns() {
     let creator = Address::generate(&env);
 
     for i in 0..100u32 {
-        let goal = ((i as u128) + 1) * 1_000_000;
+        let goal = ((i as i128) + 1) * 1_000_000;
         client.create_pool(
             &creator,
             &String::from_str(&env, "Campaign"),
@@ -144,14 +144,14 @@ fn test_stress_memory_usage_100_campaigns() {
     // Donate to all 100 campaigns
     for i in 1..=100u32 {
         let donor = Address::generate(&env);
-        client.donate(&i, &donor, &1_000_000u128);
+        client.donate(&i, &donor, &1_000_000i128);
     }
 
     // Verify each campaign's state
     for i in 1..=100u32 {
         let pool = client.get_pool(&i);
-        let expected_goal = (i as u128) * 1_000_000;
+        let expected_goal = (i as i128) * 1_000_000;
         assert_eq!(pool.2, expected_goal);
-        assert_eq!(pool.3, 1_000_000u128);
+        assert_eq!(pool.3, 1_000_000i128);
     }
 }

@@ -102,3 +102,45 @@ pub fn assert_extended<K: soroban_sdk::IntoVal<Env, soroban_sdk::Val>>(
         "{label} must be extended to PERSISTENT_TTL_EXTEND when written"
     );
 }
+
+/// Number of events published by the last invocation, across all contracts.
+pub fn all_event_count(env: &Env) -> u32 {
+    use soroban_sdk::testutils::Events as _;
+    env.events().all().events().len() as u32
+}
+
+/// Number of events published by `contract_id` in the last invocation.
+pub fn event_count(env: &Env, contract_id: &Address) -> u32 {
+    use soroban_sdk::testutils::Events as _;
+    env.events().all().filter_by_contract(contract_id).events().len() as u32
+}
+
+/// The most recent event published by `contract_id` in the last invocation, as
+/// `(contract, topics, data)`.
+pub fn last_event(
+    env: &Env,
+    contract_id: &Address,
+) -> (Address, soroban_sdk::Vec<soroban_sdk::Val>, soroban_sdk::Val) {
+    use soroban_sdk::testutils::Events as _;
+    use soroban_sdk::{xdr, TryFromVal, Val};
+    let events = env.events().all().filter_by_contract(contract_id);
+    let event = events
+        .events()
+        .last()
+        .expect("the contract published no events in the last invocation");
+    let xdr::ContractEventBody::V0(body) = &event.body;
+    let mut topics = soroban_sdk::Vec::<Val>::new(env);
+    for topic in body.topics.iter() {
+        topics.push_back(Val::try_from_val(env, topic).expect("topic converts to Val"));
+    }
+    let data = Val::try_from_val(env, &body.data).expect("data converts to Val");
+    (contract_id.clone(), topics, data)
+}
+
+/// Make `token` the crowdfunding token, as `donate_with_token` requires one
+/// (`CrowdfundingTokenNotSet` #39 otherwise). Registers a fresh admin.
+pub fn use_funding_token(env: &Env, client: &ContractClient<'_>, token: &Address) {
+    let admin = Address::generate(env);
+    client.set_admin(&admin);
+    client.set_crowdfunding_token(&admin, token);
+}
