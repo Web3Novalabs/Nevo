@@ -13,6 +13,21 @@ export interface ChainPoolData {
   goal: string;
 }
 
+interface PoolRow {
+  id: string;
+  contract_pool_id: string;
+  title: string;
+  description: string;
+  category: string;
+  creator_wallet: string;
+  status: PoolStatus;
+  goal: string;
+  raised: string;
+  image_url: string | null;
+  created_at: Date;
+  updated_at: Date;
+}
+
 @Injectable()
 export class PoolsService {
   constructor(
@@ -175,15 +190,45 @@ export class PoolsService {
     return this.poolRepo.save(pool);
   }
 
+  /**
+   * Atomically adds `amount` to a pool's raised total.
+   *
+   * Runs a single `UPDATE pools SET raised = raised + :amount WHERE
+   * contract_pool_id = :id RETURNING *`, so concurrent donation events can
+   * never overwrite each other's increments.
+   * @param contractPoolId The pool's on-chain id.
+   * @param amount Integer amount in base units; anything else is rejected.
+   * @returns The updated pool, or null if no such pool is stored locally.
+   */
   async incrementRaised(contractPoolId: string, amount: string): Promise<Pool | null> {
-    const pool = await this.poolRepo.findOne({ where: { contractPoolId } });
-    if (!pool) return null;
-    
-    const currentRaised = BigInt(pool.raised || '0');
-    const additionalAmount = BigInt(amount);
-    pool.raised = (currentRaised + additionalAmount).toString();
-    
-    return this.poolRepo.save(pool);
+    const increment = BigInt(amount).toString();
+
+    const result = await this.poolRepo
+      .createQueryBuilder()
+      .update(Pool)
+      .set({ raised: () => 'raised + :amount' })
+      .where('contract_pool_id = :id', { id: contractPoolId })
+      .setParameter('amount', increment)
+      .returning('*')
+      .execute();
+
+    const [row] = (result.raw ?? []) as PoolRow[];
+    if (!row) return null;
+
+    return this.poolRepo.create({
+      id: row.id,
+      contractPoolId: row.contract_pool_id,
+      title: row.title,
+      description: row.description,
+      category: row.category,
+      creatorWallet: row.creator_wallet,
+      status: row.status,
+      goal: String(row.goal),
+      raised: String(row.raised),
+      imageUrl: row.image_url,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    });
   }
 
   buildWithdrawTx(pool: Pool): { unsignedXdr: string; poolId: string } {
