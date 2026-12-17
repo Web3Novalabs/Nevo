@@ -1347,7 +1347,10 @@ impl Contract {
         } else {
             ApplicationStatus::Rejected
         };
-        Self::set_application_status(env.clone(), school.clone(), pool_id, student.clone(), status);
+        // Auth for `school` was already required above; going through the public
+        // `set_application_status` would require it a second time in the same
+        // invocation, which the host rejects (Error(Auth, ExistingValue)).
+        Self::write_application_status(&env, pool_id, &student, status);
 
         // Emit a distinct event for approve vs reject.
         if approved {
@@ -1663,8 +1666,19 @@ impl Contract {
         if caller != linked_school && !is_admin {
             env.panic_with_error(ContractError::UnauthorizedAdmin);
         }
+        Self::write_application_status(&env, pool_id, &student, status);
+    }
+
+    /// Validate and persist an application status transition. Callers are
+    /// responsible for authorization.
+    fn write_application_status(
+        env: &Env,
+        pool_id: u32,
+        student: &Address,
+        status: ApplicationStatus,
+    ) {
         let application_key = (
-            Symbol::new(&env, CLAIMED_AMOUNT_PREFIX),
+            Symbol::new(env, CLAIMED_AMOUNT_PREFIX),
             pool_id,
             student.clone(),
         );
@@ -1684,7 +1698,7 @@ impl Contract {
         env.storage()
             .persistent()
             .set(&application_key, &application);
-        extend_persistent_ttl(&env, &application_key);
+        extend_persistent_ttl(env, &application_key);
     }
 
     /// Get application status for a student in a pool.
