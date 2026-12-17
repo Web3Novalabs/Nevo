@@ -379,9 +379,12 @@ Allows pool sponsor to withdraw surplus funds not locked by active applications.
 - **Constraints**: Pool must exist, surplus must be > 0
 - **Events**: Updates pool state
 
-#### `set_application_status(env, pool_id, student, status: ApplicationStatus)`
-Sets the approval status for a student application (internal function). Accepts
-only the typed `ApplicationStatus` enum and enforces the state machine above.
+#### `set_application_status(env, caller, pool_id, student, status: ApplicationStatus)`
+Sets the approval status for a student application, under the same rules as
+`approve_application`.
+- **Authorization**: Requires the linked school or the platform admin to sign
+- **Constraints**: The student must have applied, the pool must not be closed or cancelled, and the status cannot change once funds have been claimed
+- **Errors**: `PoolNotFound`, `PoolIsClosed`, `InvalidPoolState`, `UnauthorizedAdmin`, `StudentHasNotApplied`, `InvalidStatusTransition`
 
 ---
 

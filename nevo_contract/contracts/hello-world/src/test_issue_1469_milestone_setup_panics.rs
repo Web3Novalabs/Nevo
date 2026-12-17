@@ -35,8 +35,6 @@ fn setup_approved_application(
 
     let student = Address::generate(env);
     client.apply_to_pool(&pool_id, &student, &String::from_str(env, "application"));
-    // approve_application currently fails with Error(Auth, ExistingValue)
-    // (school auth is required twice), so approve via set_application_status.
     client.set_application_status(&school, &pool_id, &student, &ApplicationStatus::Approved);
     client.set_approved_amount(&school, &pool_id, &student, &approved_amount);
 

@@ -45,6 +45,11 @@ export class NonceService {
     return nonce;
   }
 
+  /**
+   * Atomically claims an unused, unexpired nonce. `publicKey` is part of the
+   * lookup on purpose: a nonce presented by any other key matches no row, and
+   * stays available to its owner.
+   */
   async consumeNonce(nonce: string, publicKey: string): Promise<boolean> {
     const update = this.nonceRepository
       .createQueryBuilder()

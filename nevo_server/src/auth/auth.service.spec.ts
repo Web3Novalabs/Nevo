@@ -1,6 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { JwtService } from '@nestjs/jwt';
 import { UnauthorizedException } from '@nestjs/common';
+import { createHash } from 'crypto';
 
 jest.mock('@nestjs/schedule', () => ({
   Cron: () => () => {},
@@ -15,6 +16,16 @@ import { UsersService } from '../users/users.service';
 import { NonceService } from './nonce.service';
 import { User } from '../users/user.entity';
 import * as StellarSdk from '@stellar/stellar-sdk';
+
+/** Signs like Freighter's signMessage: SEP-53 digest, base64 signature. */
+const signSep53 = (keypair: StellarSdk.Keypair, message: string): string =>
+  keypair
+    .sign(
+      createHash('sha256')
+        .update(`Stellar Signed Message:\n${message}`)
+        .digest(),
+    )
+    .toString('base64');
 
 describe('AuthService', () => {
   let service: AuthService;
@@ -128,6 +139,105 @@ describe('AuthService', () => {
       );
 
       expect(result).toBe(true);
+    });
+  });
+
+  describe('verify - SEP-53 signatures (#1698)', () => {
+    const nonce = 'a1b2c3d4e5f60718293a4b5c6d7e8f90';
+
+    beforeEach(() => {
+      jest.spyOn(nonceService, 'consumeNonce').mockResolvedValue(true);
+    });
+
+    it('logs in with a base64 SEP-53 signature', async () => {
+      const keypair = StellarSdk.Keypair.random();
+
+      const result = await service.verify({
+        publicKey: keypair.publicKey(),
+        signature: signSep53(keypair, nonce),
+        message: nonce,
+      });
+
+      expect(result.accessToken).toBe('jwt-token');
+      expect(nonceService.consumeNonce).toHaveBeenCalledWith(
+        nonce,
+        keypair.publicKey(),
+      );
+    });
+
+    it('still accepts a legacy hex signature over the raw message', async () => {
+      const keypair = StellarSdk.Keypair.random();
+
+      await expect(
+        service.verify({
+          publicKey: keypair.publicKey(),
+          signature: keypair.sign(Buffer.from(nonce)).toString('hex'),
+          message: nonce,
+        }),
+      ).resolves.toMatchObject({ accessToken: 'jwt-token' });
+    });
+
+    it.each<[string, (signer: StellarSdk.Keypair) => string]>([
+      [
+        'a SEP-53 signature from another key',
+        () => signSep53(StellarSdk.Keypair.random(), nonce),
+      ],
+      [
+        'a SEP-53 signature over another message',
+        (signer) => signSep53(signer, 'other-nonce'),
+      ],
+      [
+        'a raw signature encoded as base64',
+        (signer) => signer.sign(Buffer.from(nonce)).toString('base64'),
+      ],
+      [
+        'a SEP-53 signature encoded as hex',
+        (signer) =>
+          Buffer.from(signSep53(signer, nonce), 'base64').toString('hex'),
+      ],
+    ])('rejects %s', async (_, sign) => {
+      const keypair = StellarSdk.Keypair.random();
+
+      await expect(
+        service.verify({
+          publicKey: keypair.publicKey(),
+          signature: sign(keypair),
+          message: nonce,
+        }),
+      ).rejects.toThrow('Invalid signature');
+      expect(nonceService.consumeNonce).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('verify - nonce bound to its public key (#1699)', () => {
+    it('rejects a nonce issued to another key and leaves it usable by its owner', async () => {
+      const owner = StellarSdk.Keypair.random();
+      const other = StellarSdk.Keypair.random();
+      const nonce = 'nonce-issued-to-owner';
+      jest
+        .spyOn(nonceService, 'consumeNonce')
+        .mockImplementation((value, publicKey) =>
+          Promise.resolve(value === nonce && publicKey === owner.publicKey()),
+        );
+
+      // The signature itself is valid for `other`; only the binding fails.
+      await expect(
+        service.verify({
+          publicKey: other.publicKey(),
+          signature: signSep53(other, nonce),
+          message: nonce,
+        }),
+      ).rejects.toThrow('Invalid or expired nonce');
+      expect(usersService.findOrCreate).not.toHaveBeenCalled();
+      expect(jwtService.sign).not.toHaveBeenCalled();
+
+      await expect(
+        service.verify({
+          publicKey: owner.publicKey(),
+          signature: signSep53(owner, nonce),
+          message: nonce,
+        }),
+      ).resolves.toMatchObject({ accessToken: 'jwt-token' });
     });
   });
 
