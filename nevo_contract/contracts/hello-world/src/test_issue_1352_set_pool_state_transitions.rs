@@ -9,6 +9,7 @@
 //! through those operations.
 
 use super::*;
+use crate::test_donate_support::{donate_funded, donate_funded_in, fund_donor};
 use soroban_sdk::{
     testutils::{Address as _, Events, MockAuth, MockAuthInvoke},
     token::StellarAssetClient,
@@ -260,8 +261,9 @@ fn test_donations_blocked_in_every_non_active_state() {
 
     for state in ALL_STATES.iter() {
         let pool_id = new_pool(&env, &s);
+        fund_donor(&s.client, &pool_id, &donor, &100i128);
         s.client.set_pool_state(&pool_id, state);
-        let result = s.client.try_donate(&pool_id, &donor, &100u128);
+        let result = s.client.try_donate(&pool_id, &donor, &100i128);
         if *state == PoolState::Active {
             assert!(result.is_ok());
             assert_eq!(s.client.get_total_raised(&pool_id), 100);
@@ -289,7 +291,7 @@ fn test_resuming_to_active_reenables_donations() {
     assert!(s.client.try_donate(&pool_id, &donor, &100u128).is_err());
 
     s.client.set_pool_state(&pool_id, &PoolState::Active);
-    s.client.donate(&pool_id, &donor, &100u128);
+    donate_funded(&s.client, &pool_id, &donor, &100i128);
     assert_eq!(s.client.get_total_raised(&pool_id), 100);
 }
 
@@ -327,8 +329,13 @@ fn test_claims_follow_pool_state() {
 
     for state in ALL_STATES.iter() {
         let pool_id = new_pool(&env, &s);
-        s.client
-            .donate(&pool_id, &Address::generate(&env), &1_000u128);
+        donate_funded_in(
+            &s.client,
+            &pool_id,
+            &Address::generate(&env),
+            &token,
+            &1_000i128,
+        );
         let student = Address::generate(&env);
         s.client.set_application_status(
             &s.admin,

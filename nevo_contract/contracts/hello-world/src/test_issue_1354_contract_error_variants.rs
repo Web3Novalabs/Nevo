@@ -10,6 +10,7 @@
 //! 5. Client-facing error messages match variant semantics.
 
 use super::*;
+use crate::test_donate_support::donate_funded;
 use soroban_sdk::{testutils::Address as _, Address, BytesN, Env, String};
 
 fn setup(env: &Env) -> (ContractClient<'_>, Address) {
@@ -70,7 +71,7 @@ fn test_error_invalid_pool_state() {
     let (client, admin) = setup_with_admin(&env);
     let (pool_id, _school) = setup_pool_with_school(&env, &client, &admin);
     client.set_pool_state(&pool_id, &PoolState::Paused);
-    client.donate(&pool_id, &Address::generate(&env), &100i128);
+    donate_funded(&client, &pool_id, &Address::generate(&env), &100i128);
 }
 
 // ── Error #3: UnauthorizedAdmin ───────────────────────────────────────────────
@@ -116,7 +117,7 @@ fn test_error_pool_is_closed() {
     );
     client.set_pool_state(&pool_id, &PoolState::Disbursed);
     client.close_pool(&pool_id);
-    client.donate(&pool_id, &Address::generate(&env), &100i128);
+    donate_funded(&client, &pool_id, &Address::generate(&env), &100i128);
 }
 
 // ── Error #5: DuplicateApplication ───────────────────────────────────────────
@@ -315,7 +316,7 @@ fn test_error_invalid_claim_amount_negative() {
     env.mock_all_auths();
     let (client, admin) = setup_with_admin(&env);
     let (pool_id, school) = setup_pool_with_school(&env, &client, &admin);
-    client.donate(&pool_id, &Address::generate(&env), &500_000_000i128);
+    donate_funded(&client, &pool_id, &Address::generate(&env), &500_000_000i128);
     let student = Address::generate(&env);
     client.apply_to_pool(&pool_id, &student, &String::from_str(&env, "app"));
     client.set_application_status(&school, &pool_id, &student, &ApplicationStatus::Approved);
@@ -331,7 +332,7 @@ fn test_error_invalid_claim_amount_zero() {
     env.mock_all_auths();
     let (client, admin) = setup_with_admin(&env);
     let (pool_id, school) = setup_pool_with_school(&env, &client, &admin);
-    client.donate(&pool_id, &Address::generate(&env), &500_000_000i128);
+    donate_funded(&client, &pool_id, &Address::generate(&env), &500_000_000i128);
     let student = Address::generate(&env);
     client.apply_to_pool(&pool_id, &student, &String::from_str(&env, "app"));
     client.set_application_status(&school, &pool_id, &student, &ApplicationStatus::Approved);
@@ -351,7 +352,7 @@ fn test_error_application_not_approved() {
     env.mock_all_auths();
     let (client, admin) = setup_with_admin(&env);
     let (pool_id, _school) = setup_pool_with_school(&env, &client, &admin);
-    client.donate(&pool_id, &Address::generate(&env), &500_000_000i128);
+    donate_funded(&client, &pool_id, &Address::generate(&env), &500_000_000i128);
     let student = Address::generate(&env);
     client.apply_to_pool(&pool_id, &student, &String::from_str(&env, "app"));
     // Student is still Pending — claim must fail.
@@ -373,7 +374,7 @@ fn test_error_overdraw_attempt() {
     let (client, admin) = setup_with_admin(&env);
     let (pool_id, school) = setup_pool_with_school(&env, &client, &admin);
     // Donate a small amount.
-    client.donate(&pool_id, &Address::generate(&env), &100_000i128);
+    donate_funded(&client, &pool_id, &Address::generate(&env), &100_000i128);
     let student = Address::generate(&env);
     client.apply_to_pool(&pool_id, &student, &String::from_str(&env, "app"));
     client.set_application_status(&school, &pool_id, &student, &ApplicationStatus::Approved);

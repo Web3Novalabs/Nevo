@@ -45,6 +45,9 @@ These errors are encoded as numeric codes and returned via `env.panic_with_error
 | 27 | `EmergencyWithdrawalAlreadyRequested` | 409 | An emergency withdrawal request is already pending for this pool |
 | 28 | `TokenTransferFailed` | 502 | Token transfer between contract and account failed |
 | 29 | `InvalidTokenAddress` | 400 | Provided token address is invalid or not a valid contract address |
+| 37 | `Insolvency` | 422 | The pool's remaining funds do not cover its locked applications, or the contribution being refunded |
+| 39 | `CrowdfundingTokenNotSet` | 503 | Neither a pool token nor a global crowdfunding token is configured |
+| 62 | `PoolTokenLocked` | 409 | The pool has received a donation, so its token cannot change |
 
 > **Note on codes 24 and 26/27:** `TokenTransferFailed` and `InvalidTokenAddress` previously reused codes 21 and 24, which caused a Rust `E0081` duplicate-discriminant compile error. They now use the next free codes, 28 and 29. If you have persisted or hard-coded the old values, migrate: `TokenTransferFailed` 21 → 28, `InvalidTokenAddress` 24 → 29. Code 24 is no longer emitted by the contract.
 
@@ -342,6 +345,8 @@ try {
 
 **Raised by:**
 - `create_pool_for_school()` - School address is not registered
+- `approve_application()` and `set_application_status()` - The linked school's registration was revoked
+- `revoke_school()` - School address is not registered
 
 **Meaning:** The school address provided has not been registered by the platform admin. Only registered schools can be linked to pools. Have the admin call `register_school(school_address)` first.
 

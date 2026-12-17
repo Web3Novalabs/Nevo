@@ -9,6 +9,7 @@
 //!   5. Refunding a multi-donation donor zeroes their full aggregated contribution.
 
 use super::*;
+use crate::test_donate_support::{donate_funded, donate_funded_in};
 use soroban_sdk::{
     testutils::{Address as _, Ledger, LedgerInfo},
     token::{StellarAssetClient, TokenClient},
@@ -63,7 +64,7 @@ fn test_repeat_donations_aggregate_in_get_contribution() {
     let donor = Address::generate(&env);
 
     for amount in [100u128, 250, 650] {
-        client.donate(&pool_id, &donor, &amount);
+        donate_funded(&client, &pool_id, &donor, &amount);
     }
 
     assert_eq!(client.get_contribution(&pool_id, &donor), 1_000);
@@ -76,9 +77,9 @@ fn test_repeat_donations_do_not_leak_into_other_donors() {
     let repeat = Address::generate(&env);
     let single = Address::generate(&env);
 
-    client.donate(&pool_id, &repeat, &100u128);
-    client.donate(&pool_id, &single, &40u128);
-    client.donate(&pool_id, &repeat, &200u128);
+    donate_funded(&client, &pool_id, &repeat, &100i128);
+    donate_funded(&client, &pool_id, &single, &40i128);
+    donate_funded(&client, &pool_id, &repeat, &200i128);
 
     assert_eq!(client.get_contribution(&pool_id, &repeat), 300);
     assert_eq!(client.get_contribution(&pool_id, &single), 40);
@@ -93,7 +94,7 @@ fn test_repeat_donor_is_counted_once() {
     let donor = Address::generate(&env);
 
     for _ in 0..5 {
-        client.donate(&pool_id, &donor, &10u128);
+        donate_funded(&client, &pool_id, &donor, &10i128);
     }
 
     assert_eq!(client.get_donor_count(&pool_id), 1);
@@ -107,8 +108,8 @@ fn test_donor_count_counts_each_distinct_repeat_donor_once() {
     let bob = Address::generate(&env);
 
     for _ in 0..3 {
-        client.donate(&pool_id, &alice, &10u128);
-        client.donate(&pool_id, &bob, &20u128);
+        donate_funded(&client, &pool_id, &alice, &10i128);
+        donate_funded(&client, &pool_id, &bob, &20i128);
     }
 
     assert_eq!(client.get_donor_count(&pool_id), 2);
@@ -123,10 +124,10 @@ fn test_total_raised_sums_all_donations_regardless_of_repetition() {
     let alice = Address::generate(&env);
     let bob = Address::generate(&env);
 
-    client.donate(&pool_id, &alice, &100u128);
-    client.donate(&pool_id, &alice, &100u128);
-    client.donate(&pool_id, &bob, &50u128);
-    client.donate(&pool_id, &alice, &25u128);
+    donate_funded(&client, &pool_id, &alice, &100i128);
+    donate_funded(&client, &pool_id, &alice, &100i128);
+    donate_funded(&client, &pool_id, &bob, &50i128);
+    donate_funded(&client, &pool_id, &alice, &25i128);
 
     assert_eq!(client.get_total_raised(&pool_id), 275);
     assert_eq!(
@@ -144,9 +145,9 @@ fn test_mixed_donate_and_donate_with_token_aggregate() {
     let donor = Address::generate(&env);
     let token = create_token(&env, 1_000, &donor);
 
-    client.donate(&pool_id, &donor, &300u128);
+    donate_funded_in(&client, &pool_id, &donor, &token, &300i128);
     client.donate_with_token(&pool_id, &donor, &token, &200i128);
-    client.donate(&pool_id, &donor, &100u128);
+    donate_funded_in(&client, &pool_id, &donor, &token, &100i128);
     client.donate_with_token(&pool_id, &donor, &token, &400i128);
 
     assert_eq!(client.get_contribution(&pool_id, &donor), 1_000);

@@ -10,6 +10,7 @@
 //!   5. `get_pool` reports state consistently with internal storage.
 
 use super::*;
+use crate::test_donate_support::donate_funded;
 use soroban_sdk::{testutils::Address as _, Address, Env, String};
 
 const GOAL: u128 = 1_000_000;
@@ -55,7 +56,7 @@ fn reach(env: &Env, target: PoolState) -> PoolState {
     match target {
         PoolState::Active => {}
         PoolState::Completed => {
-            client.donate(&pool_id, &Address::generate(env), &GOAL);
+            donate_funded(&client, &pool_id, &Address::generate(env), &GOAL);
         }
         PoolState::Paused | PoolState::Cancelled | PoolState::Disbursed => {
             client.set_pool_state(&pool_id, &target);
@@ -126,7 +127,7 @@ fn test_partial_donation_keeps_pool_active() {
     let env = Env::default();
     let (contract_id, client, pool_id) = setup(&env);
 
-    client.donate(&pool_id, &Address::generate(&env), &(GOAL - 1));
+    donate_funded(&client, &pool_id, &Address::generate(&env), &(GOAL - 1));
 
     assert_eq!(
         stored_pool(&env, &contract_id, pool_id).state,
@@ -144,7 +145,7 @@ fn test_closed_pool_rejects_donations() {
     client.set_pool_state(&pool_id, &PoolState::Cancelled);
     client.close_pool(&pool_id);
 
-    client.donate(&pool_id, &Address::generate(&env), &1u128);
+    donate_funded(&client, &pool_id, &Address::generate(&env), &1i128);
 }
 
 #[test]
@@ -163,9 +164,9 @@ fn test_closed_pool_cannot_be_closed_again() {
 fn test_completed_pool_rejects_further_donations() {
     let env = Env::default();
     let (_contract_id, client, pool_id) = setup(&env);
-    client.donate(&pool_id, &Address::generate(&env), &GOAL);
+    donate_funded(&client, &pool_id, &Address::generate(&env), &GOAL);
 
-    client.donate(&pool_id, &Address::generate(&env), &1u128);
+    donate_funded(&client, &pool_id, &Address::generate(&env), &1i128);
 }
 
 #[test]
@@ -182,7 +183,7 @@ fn test_active_pool_cannot_be_closed() {
 fn test_completed_pool_cannot_be_closed_before_disbursement() {
     let env = Env::default();
     let (_contract_id, client, pool_id) = setup(&env);
-    client.donate(&pool_id, &Address::generate(&env), &GOAL);
+    donate_funded(&client, &pool_id, &Address::generate(&env), &GOAL);
 
     client.close_pool(&pool_id);
 }
@@ -225,7 +226,7 @@ fn test_get_pool_matches_storage_in_every_state() {
         let (contract_id, client, pool_id) = setup(&env);
         match target {
             PoolState::Active => {}
-            PoolState::Completed => client.donate(&pool_id, &Address::generate(&env), &GOAL),
+            PoolState::Completed => donate_funded(&client, &pool_id, &Address::generate(&env), &GOAL),
             PoolState::Closed => {
                 client.set_pool_state(&pool_id, &PoolState::Cancelled);
                 client.close_pool(&pool_id);

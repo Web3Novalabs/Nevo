@@ -30,10 +30,14 @@ fn approved(_env: &Env) -> ApplicationStatus {
 }
 
 #[test]
-#[should_panic(expected = "TokenTransferFailed")]
-fn test_refund_blocked_after_token_swap() {
+fn test_token_swap_after_donation_is_rejected_and_refund_still_works() {
+    // 100 seconds at 5 seconds per ledger.
+    const FUNDING_LEDGERS: u32 = 20;
+
     let env = Env::default();
     env.mock_all_auths();
+    env.ledger()
+        .with_mut(|ledger| ledger.min_persistent_entry_ttl = 20_000);
 
     let contract_id = env.register(Contract, ());
     let client = ContractClient::new(&env, &contract_id);
@@ -48,15 +52,23 @@ fn test_refund_blocked_after_token_swap() {
         &String::from_str(&env, "1459 Refund Pool"),
         &String::from_str(&env, "Token swap then refund"),
         &(1_000_000i128),
-        &100_000u64,
+        &100u64,
     );
 
-    client.set_pool_deadline(&pool_id, &1u32);
+    client.set_pool_deadline(&pool_id, &FUNDING_LEDGERS);
     client.set_pool_token(&pool_id, &token_a);
     client.donate_with_token(&pool_id, &donor, &token_a, &500_000i128);
-    client.set_pool_token(&pool_id, &token_b);
-    env.ledger().set_sequence_number(17_281);
+    assert_eq!(
+        client.try_set_pool_token(&pool_id, &token_b),
+        Err(Ok(ContractError::PoolTokenLocked.into()))
+    );
+    env.ledger()
+        .set_sequence_number(FUNDING_LEDGERS + REFUND_GRACE_PERIOD_LEDGERS);
     client.refund_donation(&pool_id, &donor, &token_a);
+    assert_eq!(
+        soroban_sdk::token::Client::new(&env, &token_a).balance(&donor),
+        1_000_000
+    );
 }
 
 #[test]

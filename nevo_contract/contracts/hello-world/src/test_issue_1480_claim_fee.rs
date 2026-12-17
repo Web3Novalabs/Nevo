@@ -8,17 +8,10 @@
 //! minimum fee or ceil rounding, so production arithmetic is left unchanged.
 
 use super::*;
+use crate::test_donate_support::donate_funded;
 use soroban_sdk::{
-    testutils::Address as _, token::StellarAssetClient, Address, BytesN, Env, String,
+    testutils::Address as _, Address, BytesN, Env, String,
 };
-
-fn create_token(env: &Env, amount: i128, recipient: &Address) -> Address {
-    let admin = Address::generate(env);
-    let token = env.register_stellar_asset_contract_v2(admin.clone());
-    let sac = StellarAssetClient::new(env, &token.address());
-    sac.mint(recipient, &amount);
-    token.address()
-}
 
 fn unclaimed_fees(env: &Env, contract_id: &Address) -> i128 {
     env.as_contract(contract_id, || {
@@ -31,7 +24,7 @@ fn unclaimed_fees(env: &Env, contract_id: &Address) -> i128 {
 
 fn setup_claimable(
     env: &Env,
-    collected: u128,
+    collected: i128,
 ) -> (Address, ContractClient<'_>, u32, Address, Address) {
     let contract_id = env.register(Contract, ());
     let client = ContractClient::new(env, &contract_id);
@@ -50,8 +43,8 @@ fn setup_claimable(
         &school,
         &200_000u64,
     );
-    client.donate(&pool_id, &creator, &collected);
-    let token = create_token(env, collected as i128, &contract_id);
+    donate_funded(&client, &pool_id, &creator, &collected);
+    let token = client.get_pool_token(&pool_id);
 
     let student = Address::generate(env);
     client.set_application_status(
@@ -85,7 +78,7 @@ fn test_claim_funds_fee_table_truncating_integer_division() {
     ];
     let total: i128 = cases.iter().map(|(a, _, _)| *a).sum();
 
-    let (contract_id, client, pool_id, student, token) = setup_claimable(&env, total as u128);
+    let (contract_id, client, pool_id, student, token) = setup_claimable(&env, total);
     let token_client = token::Client::new(&env, &token);
     let mut fees_before = unclaimed_fees(&env, &contract_id);
     let mut student_before = token_client.balance(&student);
@@ -127,7 +120,7 @@ fn test_claim_funds_sub_100_fragmentation_avoids_fees() {
     let fragments: i128 = 40;
     let fragmented_total = fragment * fragments;
     let aggregate = fragmented_total;
-    let collected = (fragmented_total + aggregate) as u128;
+    let collected = fragmented_total + aggregate;
 
     let (contract_id, client, pool_id, student, token) = setup_claimable(&env, collected);
     let fees_start = unclaimed_fees(&env, &contract_id);

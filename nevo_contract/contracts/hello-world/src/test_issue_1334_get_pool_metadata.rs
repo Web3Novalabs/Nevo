@@ -9,6 +9,7 @@
 //!   5. Metadata is unaffected by donations or pool state changes.
 
 use super::*;
+use crate::test_donate_support::donate_funded;
 use soroban_sdk::{testutils::Address as _, Address, Env, String};
 
 /// (1) + (3): the returned tuple matches the title/description set at creation.
@@ -119,14 +120,14 @@ fn test_get_pool_metadata_unaffected_by_donations_and_state_changes() {
 
     // Donation that does not complete the pool (state stays Active).
     let donor_a = Address::generate(&env);
-    client.donate(&pool_id, &donor_a, &400_000_000u128);
+    donate_funded(&client, &pool_id, &donor_a, &400_000_000i128);
     let (t1, d1) = client.get_pool_metadata(&pool_id);
     assert_eq!(t1, title);
     assert_eq!(d1, description);
 
     // Donation that completes the pool (collected reaches goal -> Completed).
     let donor_b = Address::generate(&env);
-    client.donate(&pool_id, &donor_b, &600_000_000u128);
+    donate_funded(&client, &pool_id, &donor_b, &600_000_000i128);
     let (t2, d2) = client.get_pool_metadata(&pool_id);
     assert_eq!(t2, title);
     assert_eq!(d2, description);

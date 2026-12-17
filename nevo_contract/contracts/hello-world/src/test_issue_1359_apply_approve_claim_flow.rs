@@ -10,6 +10,7 @@
 //! 5. Over-claiming beyond approved amount is rejected at every step.
 
 use super::*;
+use crate::test_donate_support::{donate_funded, donate_funded_in};
 use soroban_sdk::{
     testutils::{Address as _, MockAuth, MockAuthInvoke},
     token::StellarAssetClient,
@@ -222,7 +223,7 @@ fn test_claim_funds_succeeds_up_to_collected_amount() {
 
     // Mint tokens to the contract address so claim_funds transfer succeeds.
     let token = create_token(&env, donated, &contract_id);
-    client.donate(&pool_id, &Address::generate(&env), &donated);
+    donate_funded_in(&client, &pool_id, &Address::generate(&env), &token, &donated);
 
     let student = Address::generate(&env);
     client.apply_to_pool(&pool_id, &student, &String::from_str(&env, "application"));
@@ -338,7 +339,7 @@ fn test_no_application_status_cannot_claim() {
         &school,
         &200_000u64,
     );
-    client.donate(&pool_id, &Address::generate(&env), &500_000_000i128);
+    donate_funded(&client, &pool_id, &Address::generate(&env), &500_000_000i128);
 
     let student = Address::generate(&env);
     // Student never applied — no Application record → ApplicationNotApproved (#25).
@@ -368,7 +369,7 @@ fn test_pending_student_cannot_claim() {
         &school,
         &200_000u64,
     );
-    client.donate(&pool_id, &Address::generate(&env), &500_000_000i128);
+    donate_funded(&client, &pool_id, &Address::generate(&env), &500_000_000i128);
 
     let student = Address::generate(&env);
     client.apply_to_pool(&pool_id, &student, &String::from_str(&env, "app"));
@@ -399,7 +400,7 @@ fn test_rejected_student_cannot_claim() {
         &school,
         &200_000u64,
     );
-    client.donate(&pool_id, &Address::generate(&env), &500_000_000i128);
+    donate_funded(&client, &pool_id, &Address::generate(&env), &500_000_000i128);
 
     let student = Address::generate(&env);
     client.apply_to_pool(&pool_id, &student, &String::from_str(&env, "app"));
@@ -431,7 +432,7 @@ fn test_zero_claim_amount_rejected() {
         &school,
         &200_000u64,
     );
-    client.donate(&pool_id, &Address::generate(&env), &500_000_000i128);
+    donate_funded(&client, &pool_id, &Address::generate(&env), &500_000_000i128);
 
     let student = Address::generate(&env);
     client.apply_to_pool(&pool_id, &student, &String::from_str(&env, "app"));
@@ -463,7 +464,7 @@ fn test_negative_claim_amount_rejected() {
         &school,
         &200_000u64,
     );
-    client.donate(&pool_id, &Address::generate(&env), &500_000_000i128);
+    donate_funded(&client, &pool_id, &Address::generate(&env), &500_000_000i128);
 
     let student = Address::generate(&env);
     client.apply_to_pool(&pool_id, &student, &String::from_str(&env, "app"));
@@ -499,7 +500,7 @@ fn test_over_claim_beyond_collected_is_rejected() {
     );
 
     let token = create_token(&env, donated, &contract_id);
-    client.donate(&pool_id, &Address::generate(&env), &donated);
+    donate_funded_in(&client, &pool_id, &Address::generate(&env), &token, &donated);
 
     let student = Address::generate(&env);
     client.apply_to_pool(&pool_id, &student, &String::from_str(&env, "app"));
@@ -532,7 +533,7 @@ fn test_full_apply_approve_state_transitions() {
         &school,
         &200_000u64,
     );
-    client.donate(&pool_id, &Address::generate(&env), &1_000_000_000i128);
+    donate_funded(&client, &pool_id, &Address::generate(&env), &1_000_000_000i128);
 
     let student = Address::generate(&env);
 

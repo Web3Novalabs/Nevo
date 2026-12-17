@@ -1,6 +1,7 @@
 #![cfg(test)]
 
 use super::*;
+use crate::test_donate_support::{donate_funded, donate_funded_in};
 use soroban_sdk::{
     testutils::{Address as _, Ledger, MockAuth, MockAuthInvoke},
     token::StellarAssetClient,
@@ -1183,9 +1184,6 @@ fn test_refund_donation_after_grace_period_succeeds() {
     let creator = Address::generate(&env);
     let donor = Address::generate(&env);
     let contribution = 50_000_000u128;
-    // Fund the contract directly (mirrors the withdraw_unallocated_funds
-    // regression test): `donate` only updates accounting, so the contract
-    // needs a real token balance for `refund_donation`'s transfer to work.
     let token = create_token(&env, contribution as i128, &contract_id);
 
     let pool_id = client.create_pool(
@@ -1195,7 +1193,7 @@ fn test_refund_donation_after_grace_period_succeeds() {
         &1_000_000_000u128,
         &100_000u64,
     );
-    client.donate(&pool_id, &donor, &contribution);
+    donate_funded_in(&client, &pool_id, &donor, &token, &contribution);
 
     let deadline: u32 = 1_000;
     client.set_pool_deadline(&pool_id, &deadline);
@@ -1237,7 +1235,7 @@ fn test_refund_donation_no_deadline_set_fails() {
         &1_000_000_000u128,
         &100_000u64,
     );
-    client.donate(&pool_id, &donor, &contribution);
+    donate_funded_in(&client, &pool_id, &donor, &token, &contribution);
 
     // No deadline was ever set -> refund must be rejected with PoolNotExpired.
     client.refund_donation(&pool_id, &donor, &token);
@@ -1270,7 +1268,7 @@ fn test_refund_donation_deadline_u32_max_minus_1_no_arithmetic_panic() {
         &1_000_000_000u128,
         &100_000u64,
     );
-    client.donate(&pool_id, &donor, &contribution);
+    donate_funded_in(&client, &pool_id, &donor, &token, &contribution);
 
     // Set the deadline directly in storage: `set_pool_deadline` now rejects
     // deadlines beyond the maximum horizon (see MAX_POOL_DEADLINE_LEDGERS).
@@ -1307,7 +1305,7 @@ fn test_refund_donation_before_deadline_fails() {
         &1_000_000_000u128,
         &100_000u64,
     );
-    client.donate(&pool_id, &donor, &contribution);
+    donate_funded_in(&client, &pool_id, &donor, &token, &contribution);
 
     let deadline: u32 = 1_000;
     client.set_pool_deadline(&pool_id, &deadline);
@@ -1343,7 +1341,7 @@ fn test_refund_donation_within_grace_period_fails() {
         &1_000_000_000u128,
         &100_000u64,
     );
-    client.donate(&pool_id, &donor, &contribution);
+    donate_funded_in(&client, &pool_id, &donor, &token, &contribution);
 
     let deadline: u32 = 1_000;
     client.set_pool_deadline(&pool_id, &deadline);
@@ -1515,7 +1513,7 @@ fn test_first_contribution_increments_contributor_count_from_zero_to_one() {
         "a freshly-created pool must start with zero contributors"
     );
 
-    client.donate(&pool_id, &donor, &10_000_000u128);
+    donate_funded(&client, &pool_id, &donor, &10_000_000i128);
 
     assert_eq!(
         client.get_donor_count(&pool_id),
@@ -1545,11 +1543,11 @@ fn test_repeat_contribution_from_same_donor_leaves_contributor_count_at_one() {
         &100_000u64,
     );
 
-    client.donate(&pool_id, &donor, &10_000_000u128);
+    donate_funded(&client, &pool_id, &donor, &10_000_000i128);
     assert_eq!(client.get_donor_count(&pool_id), 1);
 
     // Same donor contributes again -- must not be counted as a new contributor.
-    client.donate(&pool_id, &donor, &5_000_000u128);
+    donate_funded(&client, &pool_id, &donor, &5_000_000i128);
 
     assert_eq!(
         client.get_donor_count(&pool_id),
@@ -1580,11 +1578,11 @@ fn test_new_contributor_increments_contributor_count_from_one_to_two() {
         &100_000u64,
     );
 
-    client.donate(&pool_id, &donor_a, &10_000_000u128);
+    donate_funded(&client, &pool_id, &donor_a, &10_000_000i128);
     assert_eq!(client.get_donor_count(&pool_id), 1);
 
     // A different contributor donates for the first time.
-    client.donate(&pool_id, &donor_b, &20_000_000u128);
+    donate_funded(&client, &pool_id, &donor_b, &20_000_000i128);
 
     assert_eq!(
         client.get_donor_count(&pool_id),
@@ -1619,12 +1617,12 @@ fn test_total_raised_accumulates_across_repeat_and_new_contributions() {
     assert_eq!(client.get_total_raised(&pool_id), 0u128);
 
     let first_amount = 10_000_000u128;
-    client.donate(&pool_id, &donor_a, &first_amount);
+    donate_funded(&client, &pool_id, &donor_a, &first_amount);
     assert_eq!(client.get_total_raised(&pool_id), first_amount);
 
     // Same contributor donates again -- must accumulate, not overwrite.
     let second_amount = 15_000_000u128;
-    client.donate(&pool_id, &donor_a, &second_amount);
+    donate_funded(&client, &pool_id, &donor_a, &second_amount);
     assert_eq!(
         client.get_total_raised(&pool_id),
         first_amount + second_amount
@@ -1632,7 +1630,7 @@ fn test_total_raised_accumulates_across_repeat_and_new_contributions() {
 
     // A different contributor's donation must also accumulate into the same total.
     let third_amount = 7_500_000u128;
-    client.donate(&pool_id, &donor_b, &third_amount);
+    donate_funded(&client, &pool_id, &donor_b, &third_amount);
     assert_eq!(
         client.get_total_raised(&pool_id),
         first_amount + second_amount + third_amount,
@@ -1671,7 +1669,7 @@ fn test_last_donation_at_updates_to_current_ledger_timestamp() {
 
     let first_timestamp = 1_000u64;
     env.ledger().set_timestamp(first_timestamp);
-    client.donate(&pool_id, &donor_a, &10_000_000u128);
+    donate_funded(&client, &pool_id, &donor_a, &10_000_000i128);
 
     assert_eq!(
         client.get_last_donation_at(&pool_id),
@@ -1683,7 +1681,7 @@ fn test_last_donation_at_updates_to_current_ledger_timestamp() {
     let second_timestamp = 5_000u64;
     assert_ne!(second_timestamp, first_timestamp);
     env.ledger().set_timestamp(second_timestamp);
-    client.donate(&pool_id, &donor_b, &20_000_000u128);
+    donate_funded(&client, &pool_id, &donor_b, &20_000_000i128);
 
     assert_eq!(
         client.get_last_donation_at(&pool_id),
@@ -1909,11 +1907,11 @@ fn test_pool_metrics_consistent_with_individual_contributions() {
         &100_000u64,
     );
 
-    client.donate(&pool_id, &donor_a, &10_000_000u128);
-    client.donate(&pool_id, &donor_b, &20_000_000u128);
-    client.donate(&pool_id, &donor_a, &5_000_000u128);
-    client.donate(&pool_id, &donor_c, &7_000_000u128);
-    client.donate(&pool_id, &donor_b, &3_000_000u128);
+    donate_funded(&client, &pool_id, &donor_a, &10_000_000i128);
+    donate_funded(&client, &pool_id, &donor_b, &20_000_000i128);
+    donate_funded(&client, &pool_id, &donor_a, &5_000_000i128);
+    donate_funded(&client, &pool_id, &donor_c, &7_000_000i128);
+    donate_funded(&client, &pool_id, &donor_b, &3_000_000i128);
 
     let contrib_a = client.get_contribution(&pool_id, &donor_a);
     let contrib_b = client.get_contribution(&pool_id, &donor_b);
@@ -1949,8 +1947,8 @@ fn test_close_pool_preserves_contribution_state() {
         &100_000u64,
     );
 
-    client.donate(&pool_id, &donor_a, &40_000_000u128);
-    client.donate(&pool_id, &donor_b, &60_000_000u128);
+    donate_funded(&client, &pool_id, &donor_a, &40_000_000i128);
+    donate_funded(&client, &pool_id, &donor_b, &60_000_000i128);
 
     let collected_before = client.get_total_raised(&pool_id);
     let donors_before = client.get_donor_count(&pool_id);
@@ -1986,7 +1984,7 @@ fn test_refund_leaves_no_orphaned_contribution() {
     let donor_b = Address::generate(&env);
     let amount_a = 30_000_000u128;
     let amount_b = 70_000_000u128;
-    let token = create_token(&env, (amount_a + amount_b) as i128, &contract_id);
+    let token = create_token(&env, 0, &contract_id);
 
     let pool_id = client.create_pool(
         &creator,
@@ -1995,8 +1993,8 @@ fn test_refund_leaves_no_orphaned_contribution() {
         &1_000_000_000u128,
         &100_000u64,
     );
-    client.donate(&pool_id, &donor_a, &amount_a);
-    client.donate(&pool_id, &donor_b, &amount_b);
+    donate_funded_in(&client, &pool_id, &donor_a, &token, &amount_a);
+    donate_funded_in(&client, &pool_id, &donor_b, &token, &amount_b);
 
     let deadline: u32 = 1_000;
     client.set_pool_deadline(&pool_id, &deadline);

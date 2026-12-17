@@ -9,6 +9,7 @@
 //!   5. Counts are isolated per pool_id.
 
 use super::*;
+use crate::test_donate_support::donate_funded;
 use soroban_sdk::{testutils::Address as _, Address, Env, String};
 
 fn create_pool(env: &Env, client: &ContractClient) -> u32 {
@@ -42,7 +43,7 @@ fn test_first_donation_increments_donor_count() {
 
     let pool_id = create_pool(&env, &client);
     let donor = Address::generate(&env);
-    client.donate(&pool_id, &donor, &100_000_000u128);
+    donate_funded(&client, &pool_id, &donor, &100_000_000i128);
     assert_eq!(client.get_donor_count(&pool_id), 1u32);
 }
 
@@ -56,13 +57,13 @@ fn test_repeat_donation_does_not_increment_donor_count() {
     let pool_id = create_pool(&env, &client);
     let donor = Address::generate(&env);
 
-    client.donate(&pool_id, &donor, &100_000_000u128);
+    donate_funded(&client, &pool_id, &donor, &100_000_000i128);
     assert_eq!(client.get_donor_count(&pool_id), 1u32);
 
-    client.donate(&pool_id, &donor, &50_000_000u128);
+    donate_funded(&client, &pool_id, &donor, &50_000_000i128);
     assert_eq!(client.get_donor_count(&pool_id), 1u32);
 
-    client.donate(&pool_id, &donor, &25_000_000u128);
+    donate_funded(&client, &pool_id, &donor, &25_000_000i128);
     assert_eq!(
         client.get_donor_count(&pool_id),
         1u32,
@@ -81,7 +82,7 @@ fn test_donor_count_with_many_distinct_donors() {
     let distinct_donors = 10u32;
     for _ in 0..distinct_donors {
         let donor = Address::generate(&env);
-        client.donate(&pool_id, &donor, &100_000_000u128);
+        donate_funded(&client, &pool_id, &donor, &100_000_000i128);
     }
     assert_eq!(client.get_donor_count(&pool_id), distinct_donors);
 }
@@ -103,19 +104,19 @@ fn test_donor_count_isolated_per_pool() {
     let donor_b1 = Address::generate(&env);
 
     // Pool A receives two distinct donors.
-    client.donate(&pool_a, &donor_a1, &100_000_000u128);
-    client.donate(&pool_a, &donor_a2, &100_000_000u128);
+    donate_funded(&client, &pool_a, &donor_a1, &100_000_000i128);
+    donate_funded(&client, &pool_a, &donor_a2, &100_000_000i128);
     assert_eq!(client.get_donor_count(&pool_a), 2u32);
     assert_eq!(client.get_donor_count(&pool_b), 0u32);
 
     // Pool B receives one donor; pool A's count is unaffected.
-    client.donate(&pool_b, &donor_b1, &100_000_000u128);
+    donate_funded(&client, &pool_b, &donor_b1, &100_000_000i128);
     assert_eq!(client.get_donor_count(&pool_b), 1u32);
     assert_eq!(client.get_donor_count(&pool_a), 2u32);
 
     // The same donor donating to pool B is a new donor for pool B and must not
     // change pool A's count.
-    client.donate(&pool_b, &donor_a1, &100_000_000u128);
+    donate_funded(&client, &pool_b, &donor_a1, &100_000_000i128);
     assert_eq!(client.get_donor_count(&pool_b), 2u32);
     assert_eq!(client.get_donor_count(&pool_a), 2u32);
 }

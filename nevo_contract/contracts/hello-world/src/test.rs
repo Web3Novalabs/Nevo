@@ -1,6 +1,7 @@
 #![cfg(test)]
 
 use super::*;
+use crate::test_donate_support::{donate_funded, donate_funded_in};
 use crate::test_issues::approve_application_for_test;
 use soroban_sdk::{
     testutils::{Address as _, Events, Ledger, MockAuth, MockAuthInvoke},
@@ -81,7 +82,7 @@ fn test_donate() {
         &100_000u64,
     );
 
-    client.donate(&pool_id, &donor, &100_000_000u128);
+    donate_funded(&client, &pool_id, &donor, &100_000_000i128);
     let pool = client.get_pool(&pool_id);
     assert_eq!(pool.3, 100_000_000u128);
 }
@@ -101,8 +102,8 @@ fn test_multiple_donations() {
         &100_000u64,
     );
 
-    client.donate(&pool_id, &Address::generate(&env), &100_000_000u128);
-    client.donate(&pool_id, &Address::generate(&env), &200_000_000u128);
+    donate_funded(&client, &pool_id, &Address::generate(&env), &100_000_000i128);
+    donate_funded(&client, &pool_id, &Address::generate(&env), &200_000_000i128);
     let pool = client.get_pool(&pool_id);
     assert_eq!(pool.3, 300_000_000u128);
 }
@@ -146,7 +147,7 @@ fn test_donate_to_closed_pool() {
     );
     client.set_pool_state(&pool_id, &PoolState::Disbursed);
     client.close_pool(&pool_id);
-    client.donate(&pool_id, &Address::generate(&env), &100_000_000u128);
+    donate_funded(&client, &pool_id, &Address::generate(&env), &100_000_000i128);
 }
 
 #[test]
@@ -275,7 +276,7 @@ fn test_claim_funds_no_status() {
         &1_000_000_000u128,
         &100_000u64,
     );
-    client.donate(&pool_id, &creator, &500_000_000u128);
+    donate_funded(&client, &pool_id, &creator, &500_000_000i128);
     let token = Address::generate(&env);
     client.claim_funds(&student, &pool_id, &100_000_000i128, &token);
 }
@@ -301,7 +302,7 @@ fn test_claim_funds_rejected_application() {
         1_000_000_000u128,
         100_000u64,
     );
-    client.donate(&pool_id, &creator, &500_000_000u128);
+    donate_funded(&client, &pool_id, &creator, &500_000_000i128);
     client.set_application_status(&creator, &pool_id, &student, &ApplicationStatus::Rejected);
     let token = Address::generate(&env);
     client.claim_funds(&student, &pool_id, &100_000_000i128, &token);
@@ -328,7 +329,7 @@ fn test_claim_funds_overdraw() {
         1_000_000_000u128,
         100_000u64,
     );
-    client.donate(&pool_id, &creator, &100_000_000u128);
+    donate_funded(&client, &pool_id, &creator, &100_000_000i128);
     client.set_application_status(&creator, &pool_id, &student, &ApplicationStatus::Approved);
     let token = Address::generate(&env);
     client.claim_funds(&student, &pool_id, &500_000_000i128, &token);
@@ -355,7 +356,7 @@ fn test_claim_funds_negative_amount() {
         1_000_000_000u128,
         100_000u64,
     );
-    client.donate(&pool_id, &creator, &500_000_000u128);
+    donate_funded(&client, &pool_id, &creator, &500_000_000i128);
     client.set_application_status(&creator, &pool_id, &student, &ApplicationStatus::Approved);
     let token = Address::generate(&env);
     client.claim_funds(&student, &pool_id, &-100_000_000i128, &token);
@@ -561,7 +562,7 @@ fn test_protocol_fees_accumulation_on_claim() {
         1_000_000_000u128,
         100_000u64,
     );
-    client.donate(&pool_id, &creator, &500_000_000u128);
+    donate_funded_in(&client, &pool_id, &creator, &token, &500_000_000i128);
     client.set_application_status(&creator, &pool_id, &student, &ApplicationStatus::Approved);
     client.claim_funds(&student, &pool_id, &claim_amount, &token);
 
@@ -624,7 +625,7 @@ fn test_claim_protocol_fees_multiple_claims_accumulate() {
         1_000_000_000u128,
         100_000u64,
     );
-    client.donate(&pool_id, &creator, &500_000_000u128);
+    donate_funded_in(&client, &pool_id, &creator, &token, &500_000_000i128);
     client.set_application_status(&creator, &pool_id, &student1, &ApplicationStatus::Approved);
     client.set_application_status(&creator, &pool_id, &student2, &ApplicationStatus::Approved);
     client.claim_funds(&student1, &pool_id, &claim1, &token);
@@ -659,7 +660,7 @@ fn test_protocol_fees_reset_after_claim() {
         1_000_000_000u128,
         100_000u64,
     );
-    client.donate(&pool_id, &creator, &500_000_000u128);
+    donate_funded_in(&client, &pool_id, &creator, &token, &500_000_000i128);
     client.set_application_status(&creator, &pool_id, &student, &ApplicationStatus::Approved);
     client.claim_funds(&student, &pool_id, &claim_amount, &token);
     client.claim_protocol_fees(&admin, &token);
@@ -725,8 +726,8 @@ fn test_withdraw_unallocated_funds_respects_locked_funds_regression_949() {
     let donor1_amount = 50_000_000u128;
     let donor2_amount = 30_000_000u128;
 
-    client.donate(&pool_id, &donor1, &donor1_amount);
-    client.donate(&pool_id, &donor2, &donor2_amount);
+    donate_funded_in(&client, &pool_id, &donor1, &token_address, &donor1_amount);
+    donate_funded_in(&client, &pool_id, &donor2, &token_address, &donor2_amount);
 
     // Total collected: 80_000_000 (leaving 20_000_000 unallocated)
     let pool_info = client.get_pool(&pool_id);
@@ -793,20 +794,13 @@ fn test_withdraw_unallocated_funds_respects_locked_funds_regression_949() {
     let locked_funds = (app_record.approved_amount - app_record.amount_claimed) as u128;
     assert_eq!(locked_funds, 70_000_000u128, "Locked funds should be 70M");
 
-    // Attempt to withdraw
-    // Expected: Only 80M - 70M locked = 10M surplus available
-    // The transaction should succeed but only transfer 10M
-    client.withdraw_unallocated_funds(&pool_id, &token_address);
-
-    // Verify pool state after withdrawal
-    let pool_after = client.get_pool(&pool_id);
-    let collected_after = pool_after.3;
-
-    // After withdrawing 10M surplus, collected should be 70M
+    // 80M collected - 10M claimed - 70M locked leaves nothing to withdraw.
+    // The claimed 10M must not be paid out again (issue #1646).
     assert_eq!(
-        collected_after, 70_000_000u128,
-        "Pool should have 70M collected after withdrawing 10M surplus"
+        client.try_withdraw_unallocated_funds(&pool_id, &token_address),
+        Err(Ok(ContractError::NoSurplusToWithdraw.into()))
     );
+    assert_eq!(client.get_pool(&pool_id).3, 80_000_000i128);
 
     // This test passes because the storage key is now correct with Symbol::new()
     // If the bug existed, the locked funds would be computed as 0, and
@@ -1025,7 +1019,7 @@ fn test_refund_without_explicit_deadline_after_funding_deadline_succeeds() {
 
     let donation_amount: i128 = 500_000_000;
     let token_address = create_token(&env, donation_amount, &contract_id);
-    client.donate(&pool_id, &donor, &(donation_amount as u128));
+    donate_funded_in(&client, &pool_id, &donor, &token_address, &donation_amount);
 
     // Advance past the funding deadline and the full grace period.
     advance_ledger(&env, 100 + 17_280 + 1);
@@ -1159,15 +1153,10 @@ fn test_refund_after_grace_period_succeeds() {
         &100_000u64,
     );
 
-    // Donate 500_000_000 tokens to the pool via donate_with_token
-    // The contract holds the tokens; we need to fund it for the refund transfer.
     let donation_amount: i128 = 500_000_000;
-    // Mint tokens directly into the contract so it can pay the refund back
     let token_address = create_token(&env, donation_amount, &contract_id);
 
-    // Record the contribution manually via donate (no token transfer) so the
-    // contract knows how much to refund.
-    client.donate(&pool_id, &donor, &(donation_amount as u128));
+    donate_funded_in(&client, &pool_id, &donor, &token_address, &donation_amount);
 
     // Set deadline 100 ledgers ahead
     let current = env.ledger().sequence();
@@ -1293,11 +1282,11 @@ fn test_claim_funds_cancelled_pool_panics() {
         1_000_000_000u128,
         100_000u64,
     );
-    client.donate(&pool_id, &creator, &500_000_000u128);
+    donate_funded(&client, &pool_id, &creator, &500_000_000i128);
     client.set_application_status(&creator, &pool_id, &student, &ApplicationStatus::Approved);
     client.set_pool_state(&pool_id, &PoolState::Cancelled);
 
-    let token = create_token(&env, 500_000_000i128, &contract_id);
+    let token = client.get_pool_token(&pool_id);
     client.claim_funds(&student, &pool_id, &100_000_000i128, &token);
 }
 
@@ -1463,7 +1452,7 @@ fn test_persistent_entries_readable_after_default_ttl_elapses() {
         &1_000_000_000u128,
         &100_000u64,
     );
-    client.donate(&pool_id, &donor, &250_000_000u128);
+    donate_funded(&client, &pool_id, &donor, &250_000_000i128);
     client.apply_to_pool(
         &pool_id,
         &student,
@@ -1543,7 +1532,7 @@ fn test_partial_refund_below_goal_reverts_completed_pool_to_active() {
     // Fund the contract so the refund transfer can succeed.
     let donation_amount: i128 = 1_000_000_000;
     let token_address = create_token(&env, donation_amount, &contract_id);
-    client.donate(&pool_id, &donor, &(donation_amount as u128));
+    donate_funded_in(&client, &pool_id, &donor, &token_address, &donation_amount);
 
     // Pool reached its goal and is Completed.
     assert_eq!(client.get_pool(&pool_id).3, goal);
@@ -1589,7 +1578,7 @@ fn test_full_refund_clears_donor_marker_and_redonation_counts_new_donor() {
 
     let donation_amount: i128 = 500_000_000;
     let token_address = create_token(&env, donation_amount, &contract_id);
-    client.donate(&pool_id, &donor, &(donation_amount as u128));
+    donate_funded_in(&client, &pool_id, &donor, &token_address, &donation_amount);
     assert_eq!(client.get_donor_count(&pool_id), 1);
 
     // Set deadline 100 ledgers ahead, then advance past the grace period.
@@ -1603,7 +1592,7 @@ fn test_full_refund_clears_donor_marker_and_redonation_counts_new_donor() {
     assert_eq!(client.get_contribution(&pool_id, &donor), 0u128);
 
     // Re-donation must count as a new donor.
-    client.donate(&pool_id, &donor, &100_000_000u128);
+    donate_funded_in(&client, &pool_id, &donor, &token_address, &100_000_000i128);
     assert_eq!(
         client.get_donor_count(&pool_id),
         2,
@@ -1701,7 +1690,7 @@ fn test_get_unclaimed_fees_defaults_to_zero_and_tracks_accrual() {
 
     assert_eq!(client.get_unclaimed_fees(&token), 0i128);
 
-    client.donate(&pool_id, &creator, &500_000_000u128);
+    donate_funded_in(&client, &pool_id, &creator, &token, &500_000_000i128);
     client.set_application_status(&creator, &pool_id, &student, &String::from_str(&env, "Approved"));
     client.claim_funds(&student, &pool_id, &claim_amount, &token);
 

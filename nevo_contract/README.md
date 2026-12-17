@@ -67,8 +67,8 @@ pub struct Pool {
 - `Closed`: Pool is permanently closed
 
 `close_pool` requires sponsor authorization and accepts `Disbursed` or
-`Cancelled` pools. Creation enters `Active`, and an accounting donation that
-meets the goal enters `Completed`. Claims update disbursement accounting while
+`Cancelled` pools. Creation enters `Active`, and a `donate` call that meets the
+goal enters `Completed`. Claims update disbursement accounting while
 keeping the current state. Only the mock `set_pool_state` currently assigns
 `Disbursed` or `Cancelled`. A production workflow still needs authorized
 transitions with settlement and cancellation rules before the sponsor can
@@ -79,6 +79,10 @@ claim makes the pool ineligible for donor refunds. For an existing pool with
 no aggregate, the contract can recover earlier claims from indexed
 applications. Historical claims for students without an indexed application
 require reconciliation from on-chain claim events before an upgrade.
+
+Claims do not reduce `pool.collected`. `withdraw_unallocated_funds` pays the
+sponsor `collected` minus everything claimed, minus what approved and pending
+applications are still owed, so claimed tokens are never paid out twice.
 
 #### Application
 
@@ -204,6 +208,11 @@ that have been completely idle for longer than the extend window need restoring.
 
 ## Refund Behaviour
 
+A contribution only exists if its tokens were deposited, and a refund pays back
+exactly that amount in the pool's token. If the sponsor has already withdrawn
+the donation as surplus, the refund fails with `Insolvency` instead of spending
+another pool's tokens.
+
 `refund_donation` lowers `pool.collected` and then **recomputes the pool state**
 so it stays consistent with the collected amount:
 
@@ -231,6 +240,14 @@ Registers a school for pool linkage and application approvals.
 - **Authorization**: Requires admin to sign
 - **Errors**: `UnauthorizedAdmin`, `AdminNotSet`
 - **Events**: Emits `SCHOOL_REG` event
+
+#### `revoke_school(env, school)`
+Removes a school's registration. A revoked school cannot be linked to new pools
+or decide applications; the admin still can, through `set_application_status`.
+Calling `register_school` again reinstates it.
+- **Authorization**: Requires admin to sign
+- **Errors**: `AdminNotSet`, `SchoolNotRegistered`
+- **Events**: Emits `SCHOOL_REVOKED` event with the removed metadata hash
 
 #### `is_school_registered(env, school) -> bool`
 Checks if a school is registered in the system.
@@ -307,8 +324,12 @@ Returns the pending emergency withdrawal request for a pool.
 ### Donation Operations
 
 #### `donate(env, pool_id, donor, amount)`
-Donates to a pool.
+Transfers `amount` of the pool's token from the donor and records it. The token is
+the pool's own (`set_pool_token`) or the global crowdfunding token.
+- **Authorization**: Requires donor to sign
 - **Constraints**: Pool must be Active, not Closed
+- **Errors**: `InvalidAmount`, `CrowdfundingTokenNotSet`, `CampaignExpired`
+- **Token lock**: The pool's token cannot change after its first donation (`PoolTokenLocked`)
 - **Tracking**: Tracks individual donor contributions
 - **Events**: Emits `DONATION_MADE` event with donor, amount, and new collected total
 
@@ -334,7 +355,7 @@ Allows a student to apply to a pool.
 Allows the linked school (or the platform admin) to approve or reject an application.
 - **Authorization**: Requires the linked school or admin to sign
 - **Transitions**: Enforced per the state machine above; rejecting an application with `amount_claimed > 0` fails
-- **Errors**: `OnlyLinkedSchoolCanApprove`, `StudentHasNotApplied`, invalid-transition error
+- **Errors**: `OnlyLinkedSchoolCanApprove`, `SchoolNotRegistered` (registration revoked), `StudentHasNotApplied`, invalid-transition error
 - **Events**: Emits distinct approve, reject and revoke events with student and new status
 
 #### `get_application_status(env, pool_id, student) -> ApplicationStatus`
@@ -404,7 +425,9 @@ All contract errors are defined in `ContractError` enum with numeric codes:
 | 11 | `InvalidFee` | Fee value is invalid |
 | 12 | `PoolNotExpired` | Pool deadline has not passed |
 | 13 | `NoContributionToRefund` | Donor has no contribution to refund |
-| 14 | `SchoolNotRegistered` | School is not registered |
+| 14 | `SchoolNotRegistered` | School is not registered, or was revoked |
+| 39 | `CrowdfundingTokenNotSet` | No pool or global token is configured |
+| 62 | `PoolTokenLocked` | Pool token cannot change after a donation |
 
 ---
 
@@ -429,6 +452,7 @@ The contract emits events for all state-changing operations, enabling real-time 
 | Deadline Set | `ddln_set` | (deadline setting) |
 | Pool State Set | `pool_stat` | (state changes) |
 | School Registered | `schl_reg` | `register_school()` |
+| School Revoked | `schl_rvk` | `revoke_school()` |
 | Admin Set | `admin_set` | `set_admin()` |
 | Fee Updated | `fee_upd` | (fee updates) |
 

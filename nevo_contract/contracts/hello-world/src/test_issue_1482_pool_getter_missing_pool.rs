@@ -11,6 +11,7 @@
 //! optimisation is backed by an actual measurement.
 
 use super::*;
+use crate::test_donate_support::donate_funded;
 use soroban_sdk::{testutils::Address as _, Address, Env, String};
 
 // -- Missing-pool behaviour ----------------------------------------------
@@ -111,7 +112,7 @@ fn test_getters_sterve_existing_pool_after_existence_check() {
     assert_eq!(client.get_donor_count(&pool_id), 0u32);
     assert_eq!(client.get_contribution(&pool_id, &donor), 0u128);
 
-    client.donate(&pool_id, &donor, &100_000_000u128);
+    donate_funded(&client, &pool_id, &donor, &100_000_000i128);
 
     assert_eq!(client.get_donor_count(&pool_id), 1u32);
     assert_eq!(client.get_contribution(&pool_id, &donor), 100_000_000u128);
