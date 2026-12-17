@@ -1,6 +1,7 @@
 #![cfg(test)]
 
 use super::*;
+use crate::test_donate_support::donate_funded;
 use soroban_sdk::{
     testutils::{Address as _},
     Address, Env, String,
@@ -44,13 +45,13 @@ fn test_get_total_raised_native_donations() {
         &100_000u64,
     );
 
-    client.donate(&pool_id, &donor1, &1_000_000_000u128);
+    donate_funded(&client, &pool_id, &donor1, &1_000_000_000i128);
     assert_eq!(client.get_total_raised(&pool_id), 1_000_000_000u128);
 
-    client.donate(&pool_id, &donor2, &2_500_000_000u128);
+    donate_funded(&client, &pool_id, &donor2, &2_500_000_000i128);
     assert_eq!(client.get_total_raised(&pool_id), 3_500_000_000u128);
 
-    client.donate(&pool_id, &donor1, &500_000_000u128);
+    donate_funded(&client, &pool_id, &donor1, &500_000_000i128);
     assert_eq!(client.get_total_raised(&pool_id), 4_000_000_000u128);
 }
 
@@ -74,13 +75,13 @@ fn test_get_total_raised_token_donations() {
     );
 
     // Simulate token donations by using donate endpoint
-    client.donate(&pool_id, &donor1, &2_000_000_000u128);
+    donate_funded(&client, &pool_id, &donor1, &2_000_000_000i128);
     assert_eq!(client.get_total_raised(&pool_id), 2_000_000_000u128);
 
-    client.donate(&pool_id, &donor2, &3_000_000_000u128);
+    donate_funded(&client, &pool_id, &donor2, &3_000_000_000i128);
     assert_eq!(client.get_total_raised(&pool_id), 5_000_000_000u128);
 
-    client.donate(&pool_id, &donor1, &1_500_000_000u128);
+    donate_funded(&client, &pool_id, &donor1, &1_500_000_000i128);
     assert_eq!(client.get_total_raised(&pool_id), 6_500_000_000u128);
 }
 
@@ -103,7 +104,7 @@ fn test_get_total_raised_after_refund() {
         &100_000u64,
     );
 
-    client.donate(&pool_id, &donor, &2_000_000_000u128);
+    donate_funded(&client, &pool_id, &donor, &2_000_000_000i128);
     assert_eq!(client.get_total_raised(&pool_id), 2_000_000_000u128);
 
     // Simulate refund by processing refund request
@@ -131,7 +132,7 @@ fn test_get_total_raised_closed_pool() {
         &100_000u64,
     );
 
-    client.donate(&pool_id, &donor, &2_500_000_000u128);
+    donate_funded(&client, &pool_id, &donor, &2_500_000_000i128);
     let total_before_close = client.get_total_raised(&pool_id);
     assert_eq!(total_before_close, 2_500_000_000u128);
 
@@ -164,7 +165,7 @@ fn test_get_total_raised_large_amounts() {
     );
 
     let large_amount = 999_999_999_999u128;
-    client.donate(&pool_id, &donor, &large_amount);
+    donate_funded(&client, &pool_id, &donor, &large_amount);
     assert_eq!(client.get_total_raised(&pool_id), large_amount);
 }
 
@@ -189,18 +190,18 @@ fn test_get_total_raised_mixed_scenario() {
     );
 
     // First donation
-    client.donate(&pool_id, &donor1, &10_000_000_000u128);
+    donate_funded(&client, &pool_id, &donor1, &10_000_000_000i128);
     assert_eq!(client.get_total_raised(&pool_id), 10_000_000_000u128);
 
     // Second donation
-    client.donate(&pool_id, &donor2, &5_000_000_000u128);
+    donate_funded(&client, &pool_id, &donor2, &5_000_000_000i128);
     assert_eq!(client.get_total_raised(&pool_id), 15_000_000_000u128);
 
     // Third donation
-    client.donate(&pool_id, &donor3, &20_000_000_000u128);
+    donate_funded(&client, &pool_id, &donor3, &20_000_000_000i128);
     assert_eq!(client.get_total_raised(&pool_id), 35_000_000_000u128);
 
     // Repeat donor
-    client.donate(&pool_id, &donor1, &7_500_000_000u128);
+    donate_funded(&client, &pool_id, &donor1, &7_500_000_000i128);
     assert_eq!(client.get_total_raised(&pool_id), 42_500_000_000u128);
 }

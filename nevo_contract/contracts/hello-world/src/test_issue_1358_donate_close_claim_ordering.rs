@@ -6,6 +6,7 @@
 //! by each call along the way.
 
 use super::*;
+use crate::test_donate_support::donate_funded_in;
 use soroban_sdk::{
     testutils::{Address as _, Events},
     token::StellarAssetClient,
@@ -89,7 +90,7 @@ fn test_donations_accepted_while_active_and_total_raised_tracks_them() {
 
     assert_eq!(s.client.get_total_raised(&s.pool_id), 0);
 
-    s.client.donate(&s.pool_id, &donor, &300u128);
+    donate_funded_in(&s.client, &s.pool_id, &donor, &s.token, &300i128);
     assert_single_event(
         &env,
         &s.contract_id,
@@ -99,7 +100,7 @@ fn test_donations_accepted_while_active_and_total_raised_tracks_them() {
     );
     assert_eq!(s.client.get_total_raised(&s.pool_id), 300);
 
-    s.client.donate(&s.pool_id, &donor, &200u128);
+    donate_funded_in(&s.client, &s.pool_id, &donor, &s.token, &200i128);
     assert_eq!(s.client.get_total_raised(&s.pool_id), 500);
     assert!(!s.client.get_pool(&s.pool_id).4, "pool must still be open");
 }
@@ -114,7 +115,7 @@ fn test_donate_claim_close_sequence_keeps_totals_and_event_order() {
     let donor = Address::generate(&env);
 
     // Step 1: donation while Active.
-    s.client.donate(&s.pool_id, &donor, &600u128);
+    donate_funded_in(&s.client, &s.pool_id, &donor, &s.token, &600i128);
     assert_single_event(
         &env,
         &s.contract_id,
@@ -173,7 +174,7 @@ fn test_claim_succeeds_after_goal_reached_before_closure() {
     let s = setup(&env);
     let donor = Address::generate(&env);
 
-    s.client.donate(&s.pool_id, &donor, &GOAL);
+    donate_funded_in(&s.client, &s.pool_id, &donor, &s.token, &GOAL);
     assert_eq!(s.client.get_total_raised(&s.pool_id), GOAL);
 
     s.client
@@ -193,12 +194,12 @@ fn test_close_pool_blocks_further_donations() {
     let s = setup(&env);
     let donor = Address::generate(&env);
 
-    s.client.donate(&s.pool_id, &donor, &500u128);
+    donate_funded_in(&s.client, &s.pool_id, &donor, &s.token, &500i128);
     s.client.set_pool_state(&s.pool_id, &PoolState::Disbursed);
     s.client.close_pool(&s.pool_id);
 
     // PoolIsClosed
-    s.client.donate(&s.pool_id, &donor, &100u128);
+    donate_funded_in(&s.client, &s.pool_id, &donor, &s.token, &100i128);
 }
 
 // (3) Once closed, the pool accepts no further claims (PoolIsClosed); claims
@@ -210,7 +211,7 @@ fn test_claim_after_close_is_rejected() {
     let s = setup(&env);
     let donor = Address::generate(&env);
 
-    s.client.donate(&s.pool_id, &donor, &500u128);
+    donate_funded_in(&s.client, &s.pool_id, &donor, &s.token, &500i128);
     s.client
         .claim_funds(&s.student, &s.pool_id, &100i128, &s.token);
     s.client.set_pool_state(&s.pool_id, &PoolState::Disbursed);
@@ -227,7 +228,7 @@ fn test_total_raised_unchanged_by_rejected_donation_after_close() {
     let s = setup(&env);
     let donor = Address::generate(&env);
 
-    s.client.donate(&s.pool_id, &donor, &500u128);
+    donate_funded_in(&s.client, &s.pool_id, &donor, &s.token, &500i128);
     s.client.set_pool_state(&s.pool_id, &PoolState::Disbursed);
     s.client.close_pool(&s.pool_id);
 

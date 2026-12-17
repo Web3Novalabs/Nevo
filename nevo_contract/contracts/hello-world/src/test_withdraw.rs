@@ -1,19 +1,11 @@
 #![cfg(test)]
 
 use super::*;
+use crate::test_donate_support::donate_funded;
 use soroban_sdk::{
     testutils::Address as _,
-    token::StellarAssetClient,
     Address, Env, String, Symbol,
 };
-
-fn create_token(env: &Env, amount: i128, recipient: &Address) -> Address {
-    let admin = Address::generate(env);
-    let token = env.register_stellar_asset_contract_v2(admin.clone());
-    let sac = StellarAssetClient::new(env, &token.address());
-    sac.mint(recipient, &amount);
-    token.address()
-}
 
 fn seed_application(
     env: &Env,
@@ -66,16 +58,16 @@ fn test_withdraw_unallocated_funds_with_no_applications_withdraws_entire_surplus
         &sponsor,
         &String::from_str(&env, "No Applications"),
         &String::from_str(&env, "All funds should be withdrawable"),
-        &100_000_000u128,
+        &100_000_000i128,
         &200_000u64,
     );
-    client.donate(&pool_id, &sponsor, &100_000_000u128);
+    donate_funded(&client, &pool_id, &sponsor, &100_000_000i128);
 
-    let token_address = create_token(&env, 100_000_000i128, &contract_id);
+    let token_address = client.get_pool_token(&pool_id);
     client.withdraw_unallocated_funds(&pool_id, &token_address);
 
     let pool_after = client.get_pool(&pool_id);
-    assert_eq!(pool_after.3, 0u128);
+    assert_eq!(pool_after.3, 0i128);
 }
 
 #[test]
@@ -90,10 +82,10 @@ fn test_withdraw_unallocated_funds_excludes_locked_approved_application_funds() 
         &sponsor,
         &String::from_str(&env, "Locked Funds"),
         &String::from_str(&env, "Approved funds stay reserved"),
-        &100_000_000u128,
+        &100_000_000i128,
         &200_000u64,
     );
-    client.donate(&pool_id, &sponsor, &100_000_000u128);
+    donate_funded(&client, &pool_id, &sponsor, &100_000_000i128);
 
     let student = Address::generate(&env);
     seed_application(
@@ -107,18 +99,18 @@ fn test_withdraw_unallocated_funds_excludes_locked_approved_application_funds() 
         20_000_000i128,
     );
 
-    let token_address = create_token(&env, 40_000_000i128, &contract_id);
+    let token_address = client.get_pool_token(&pool_id);
     client.withdraw_unallocated_funds(&pool_id, &token_address);
 
     let pool_after = client.get_pool(&pool_id);
     assert_eq!(
-        pool_after.3, 60_000_000u128,
-        "Only the 40M surplus should be withdrawn"
+        pool_after.3, 80_000_000i128,
+        "Only the 20M surplus should be withdrawn: 20M was claimed and 60M is still owed"
     );
 }
 
 #[test]
-#[should_panic(expected = "Insolvency: locked funds exceed collected")]
+#[should_panic(expected = "Error(Contract, #37)")]
 fn test_withdraw_unallocated_funds_panics_when_locked_funds_exceed_collected() {
     let env = Env::default();
     env.mock_all_auths();
@@ -130,10 +122,10 @@ fn test_withdraw_unallocated_funds_panics_when_locked_funds_exceed_collected() {
         &sponsor,
         &String::from_str(&env, "Insolvent Pool"),
         &String::from_str(&env, "Locked funds exceed total collected"),
-        &100_000_000u128,
+        &100_000_000i128,
         &200_000u64,
     );
-    client.donate(&pool_id, &sponsor, &50_000_000u128);
+    donate_funded(&client, &pool_id, &sponsor, &50_000_000i128);
 
     let student = Address::generate(&env);
     seed_application(
@@ -147,6 +139,6 @@ fn test_withdraw_unallocated_funds_panics_when_locked_funds_exceed_collected() {
         0i128,
     );
 
-    let token_address = create_token(&env, 50_000_000i128, &contract_id);
+    let token_address = client.get_pool_token(&pool_id);
     client.withdraw_unallocated_funds(&pool_id, &token_address);
 }

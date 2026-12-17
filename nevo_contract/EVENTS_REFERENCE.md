@@ -15,6 +15,7 @@ This document provides a quick reference for all events emitted by the Nevo smar
 | Contribution | `contrib` | Emitted for token-based private donations |
 | Pool Closed | `pool_cls` | Emitted when a pool is closed |
 | Application Submitted | `app_sub` | Emitted when a student applies to a pool |
+| School Revoked | `schl_rvk` | Emitted by `revoke_school()`; topic `[1]` is the school, data is the removed metadata hash |
 
 ---
 

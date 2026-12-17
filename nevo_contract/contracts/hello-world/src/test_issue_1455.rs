@@ -9,6 +9,7 @@
 //! collected-balance cap is intentional).
 
 use super::*;
+use crate::test_donate_support::donate_funded_in;
 use soroban_sdk::{
     testutils::Address as _,
     token::StellarAssetClient,
@@ -75,7 +76,7 @@ fn test_first_claimant_drains_pool_up_to_collected() {
         &school,
         &100_000u64,
     );
-    client.donate(&pool_id, &creator, &(collected as i128));
+    donate_funded_in(&client, &pool_id, &creator, &token, &(collected as i128));
 
     client.apply_to_pool(
         &pool_id,
@@ -144,7 +145,7 @@ fn test_two_approved_students_each_see_whole_pool() {
         &school,
         &100_000u64,
     );
-    client.donate(&pool_id, &creator, &(collected as i128));
+    donate_funded_in(&client, &pool_id, &creator, &token, &(collected as i128));
 
     client.apply_to_pool(
         &pool_id,

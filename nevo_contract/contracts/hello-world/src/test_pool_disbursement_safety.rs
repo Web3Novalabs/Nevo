@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_donate_support::{donate_funded, use_pool_token};
 use soroban_sdk::testutils::{Address as _, Ledger};
 
 struct PoolFixture {
@@ -108,14 +109,14 @@ fn contribution_totals_are_isolated_by_donor_and_pool() {
     let other_donor = Address::generate(&fixture.env);
 
     assert_eq!(client.get_contribution(&fixture.pool, &fixture.donor), 0);
-    client.donate(&fixture.pool, &fixture.donor, &100);
+    donate_funded(&client, &fixture.pool, &fixture.donor, &100);
     assert_eq!(client.get_contribution(&fixture.pool, &fixture.donor), 100);
     fixture.donate(50);
     assert_eq!(client.get_contribution(&fixture.pool, &fixture.donor), 150);
 
     assert_eq!(client.get_contribution(&other_pool, &fixture.donor), 0);
-    client.donate(&other_pool, &fixture.donor, &300);
-    client.donate(&fixture.pool, &other_donor, &200);
+    donate_funded(&client, &other_pool, &fixture.donor, &300);
+    donate_funded(&client, &fixture.pool, &other_donor, &200);
     assert_eq!(client.get_contribution(&other_pool, &fixture.donor), 300);
     assert_eq!(client.get_contribution(&fixture.pool, &other_donor), 200);
     assert_eq!(client.get_contribution(&fixture.pool, &fixture.donor), 150);
@@ -128,7 +129,7 @@ fn ordinary_pool_lifecycle_cannot_reach_closable_state() {
     let close_error = Err(Ok(ContractError::PoolNotDisbursedOrRefunded.into()));
     assert_eq!(client.try_close_pool(&fixture.pool), close_error);
     fixture.approve();
-    client.donate(&fixture.pool, &fixture.donor, &1_000);
+    donate_funded(&client, &fixture.pool, &fixture.donor, &1_000);
     let state = fixture.env.as_contract(&fixture.contract, || {
         fixture
             .env
@@ -141,7 +142,6 @@ fn ordinary_pool_lifecycle_cannot_reach_closable_state() {
     assert_eq!(state, PoolState::Completed);
     assert_eq!(client.try_close_pool(&fixture.pool), close_error);
 
-    fixture.asset().mint(&fixture.contract, &1_000);
     client.claim_funds(&fixture.student, &fixture.pool, &1_000, &fixture.token);
     assert_eq!(
         client.get_claimed_amount(&fixture.pool, &fixture.student),
@@ -229,8 +229,10 @@ fn refund_is_rejected_for_disbursed_and_closed_pools_without_claims() {
 fn failed_claim_transfer_preserves_amount_fees_and_refund_eligibility() {
     let fixture = PoolFixture::new();
     let client = fixture.client();
-    client.donate(&fixture.pool, &fixture.donor, &200);
+    donate_funded(&client, &fixture.pool, &fixture.donor, &200);
     fixture.approve();
+    // Empty the contract so that the claim's transfer fails.
+    token::Client::new(&fixture.env, &fixture.token).burn(&fixture.contract, &200);
 
     assert!(client
         .try_claim_funds(&fixture.student, &fixture.pool, &100, &fixture.token)
@@ -398,7 +400,7 @@ fn claim_and_emergency_effects_are_visible_before_token_transfer() {
         client.try_claim_funds(&fixture.student, &fixture.pool, &100, &observer),
         Err(Ok(ContractError::TokenTransferFailed.into()))
     );
-    client.set_pool_token(&fixture.pool, &observer);
+    use_pool_token(&client, &fixture.pool, &observer);
     client.claim_funds(&fixture.student, &fixture.pool, &100, &observer);
 
     fixture.env.as_contract(&observer, || {

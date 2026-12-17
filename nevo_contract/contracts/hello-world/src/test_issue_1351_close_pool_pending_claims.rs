@@ -8,6 +8,7 @@
 //! and the stored state report the pool as Closed.
 
 use super::*;
+use crate::test_donate_support::donate_funded;
 use soroban_sdk::{
     testutils::{Address as _, MockAuth, MockAuthInvoke},
     token::StellarAssetClient,
@@ -166,12 +167,9 @@ fn setup(env: &Env) -> Setup<'_> {
         client.approve_application(&pool_id, &school, student, &true);
     }
 
-    client.donate(&pool_id, &Address::generate(env), &1_000i128);
+    donate_funded(&client, &pool_id, &Address::generate(env), &1_000i128);
 
-    let token = env
-        .register_stellar_asset_contract_v2(Address::generate(env))
-        .address();
-    StellarAssetClient::new(env, &token).mint(&contract_id, &1_000i128);
+    let token = client.get_pool_token(&pool_id);
     client.claim_funds(&claimed_student, &pool_id, &300i128, &token);
 
     client.set_pool_state(&pool_id, &PoolState::Disbursed);

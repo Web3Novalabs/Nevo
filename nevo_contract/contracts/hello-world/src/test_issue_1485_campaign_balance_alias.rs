@@ -9,6 +9,7 @@
 //! requires identical results.
 
 use super::*;
+use crate::test_donate_support::donate_funded;
 use soroban_sdk::{testutils::Address as _, Address, Env, String};
 
 /// Register a Stellar asset contract, mint `amount` to `holder`, and return the
@@ -46,7 +47,7 @@ fn test_campaign_balance_matches_total_raised_after_donations() {
     let mut expected_total: u128 = 0;
 
     for amount in native_amounts {
-        client.donate(&pool_id, &Address::generate(&env), &amount);
+        donate_funded(&client, &pool_id, &Address::generate(&env), &amount);
         expected_total += amount;
     }
 

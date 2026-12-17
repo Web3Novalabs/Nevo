@@ -118,48 +118,20 @@ export class ContractService {
     );
   }
 
+  /** Builds a `donate_with_token` call; the source account is the donor. */
   async buildDonateTransaction(
-    sourcePublicKey: string,
-    poolId: number,
-    donor: string,
-    token: string,
-    amount: string,
-  ): Promise<string> {
-    return this.buildTransaction(
-      sourcePublicKey,
-      this.client.donate({
-        donor: sourcePublicKey,
-        pool_id: poolId,
-        amount: BigInt(amount),
-      }),
-    );
-  }
-
-  buildDonateWithTokenTransaction(
     sourcePublicKey: string,
     poolId: number,
     tokenAddress: string,
     amount: string,
-  ): string {
+  ): Promise<string> {
     return this.buildTransaction(
       sourcePublicKey,
-      this.client.donate_with_token({
-        donor: sourcePublicKey,
-        pool_id: poolId,
-        token: tokenAddress,
-        amount: BigInt(amount),
-      }),
       this.contract.call(
         'donate_with_token',
         nativeToScVal(poolId, { type: 'u32' }),
-        nativeToScVal(donor, { type: 'address' }),
-        nativeToScVal(token, { type: 'address' }),
-        nativeToScVal(BigInt(amount), { type: 'i128' }),
-      ),
-    );
-  }
-
-  async buildWithdrawTransaction(
+        nativeToScVal(sourcePublicKey, { type: 'address' }),
+        nativeToScVal(tokenAddress, { type: 'address' }),
         nativeToScVal(this.parseAmount(amount), { type: 'i128' }),
       ),
     );
@@ -290,7 +262,7 @@ export class ContractService {
       return;
 
     const functionName = invocation.functionName().toString();
-    const [first, second, third] = invocation
+    const [first, second, third, fourth] = invocation
       .args()
       .map((arg) => String(scValToNative(arg)));
     switch (functionName) {
@@ -303,6 +275,13 @@ export class ContractService {
         return {
           type: 'donation',
           amount: third ?? second ?? '0',
+          recipient: first ?? '',
+        };
+      case 'donate_with_token':
+        if (second !== wallet) return;
+        return {
+          type: 'donation',
+          amount: fourth ?? '0',
           recipient: first ?? '',
         };
       case 'withdraw':

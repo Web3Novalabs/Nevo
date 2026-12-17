@@ -10,6 +10,7 @@
 //! (5) Counter overflow protection
 
 use super::*;
+use crate::test_donate_support::{donate_funded, donate_funded_in};
 use crate::test_issues::approve_application_for_test;
 use soroban_sdk::{
     testutils::Address as _, token::StellarAssetClient, Address, Env, String, Vec,
@@ -160,7 +161,7 @@ fn test_zero_or_negative_token_donation_rejected() {
 
 /// collected amount uses checked addition and rejects a total that would wrap.
 #[test]
-#[should_panic(expected = "Collected amount overflow")]
+#[should_panic(expected = "Error(Contract, #34)")]
 fn test_collected_amount_addition_overflow_rejected() {
     let env = Env::default();
     env.mock_all_auths();
@@ -168,11 +169,11 @@ fn test_collected_amount_addition_overflow_rejected() {
     let client = ContractClient::new(&env, &contract_id);
 
     let donor = Address::generate(&env);
-    let token = create_token(&env, 1_000i128, &donor);
+    let token = create_token(&env, 0, &donor);
     let (pool_id, _) = new_pool(&env, &client, i128::MAX);
 
     // Push collected to the maximum i128 range
-    client.donate(&pool_id, &donor, &i128::MAX);
+    donate_funded_in(&client, &pool_id, &donor, &token, &i128::MAX);
     assert_eq!(client.get_total_raised(&pool_id), i128::MAX);
     client.set_pool_state(&pool_id, &PoolState::Active);
 
@@ -260,7 +261,7 @@ fn test_max_u128_contribution_recorded_exactly() {
     let donor = Address::generate(&env);
     let (pool_id, _) = new_pool(&env, &client, i128::MAX);
 
-    client.donate(&pool_id, &donor, &i128::MAX);
+    donate_funded(&client, &pool_id, &donor, &i128::MAX);
 
     assert_eq!(client.get_total_raised(&pool_id), i128::MAX);
     assert_eq!(client.get_contribution(&pool_id, &donor), i128::MAX);
@@ -277,9 +278,9 @@ fn test_multiple_contributions_accumulate_accurately() {
     let donor = Address::generate(&env);
     let (pool_id, _) = new_pool(&env, &client, 10_000_000_000i128);
 
-    client.donate(&pool_id, &donor, &2_000_000_000i128);
-    client.donate(&pool_id, &donor, &3_000_000_000i128);
-    client.donate(&pool_id, &donor, &4_000_000_000i128);
+    donate_funded(&client, &pool_id, &donor, &2_000_000_000i128);
+    donate_funded(&client, &pool_id, &donor, &3_000_000_000i128);
+    donate_funded(&client, &pool_id, &donor, &4_000_000_000i128);
 
     assert_eq!(client.get_contribution(&pool_id, &donor), 9_000_000_000i128);
     assert_eq!(client.get_total_raised(&pool_id), 9_000_000_000i128);
@@ -422,15 +423,15 @@ fn test_donor_counter_increments_for_unique_donors_only() {
 
     assert_eq!(client.get_donor_count(&pool_id), 0);
 
-    client.donate(&pool_id, &donor_1, &100i128);
+    donate_funded(&client, &pool_id, &donor_1, &100i128);
     assert_eq!(client.get_donor_count(&pool_id), 1);
 
     // Repeat donation does not increment donor count
-    client.donate(&pool_id, &donor_1, &200i128);
+    donate_funded(&client, &pool_id, &donor_1, &200i128);
     assert_eq!(client.get_donor_count(&pool_id), 1);
 
     // Second unique donor increments count
-    client.donate(&pool_id, &donor_2, &300i128);
+    donate_funded(&client, &pool_id, &donor_2, &300i128);
     assert_eq!(client.get_donor_count(&pool_id), 2);
 }
 

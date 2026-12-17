@@ -49,7 +49,7 @@ const POOL_STATE_TO_STATUS: Record<string, PoolStatus> = {
 /**
  * Exact event symbols emitted by the contract, per `EVENTS_REFERENCE.md`:
  * - `pool_crtd` — pool created
- * - `contrib`   — contribution made via `donate` / `donate_with_token`
+ * - `contrib`   — contribution made via `donate_with_token`
  * - `pool_cls`  — pool closed
  * - `don_refnd` — donation refunded
  * - `app_sub`   — application submitted
@@ -444,7 +444,7 @@ export class SyncService implements OnModuleInit {
 
   /**
    * Processes a `contrib` (contribution) event emitted by the contract's
-   * `donate` / `donate_with_token` functions.
+   * `donate_with_token` function.
    *
    * Expected event shape:
    * - `topic[0]` — Event symbol `"contrib"`.

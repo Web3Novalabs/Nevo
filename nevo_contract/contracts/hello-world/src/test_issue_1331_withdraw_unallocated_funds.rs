@@ -9,19 +9,12 @@
 //!   (5) It fails when no unallocated funds remain.
 
 use super::*;
+use crate::test_donate_support::donate_funded;
 use soroban_sdk::{
     testutils::{Address as _, MockAuth, MockAuthInvoke},
-    token::{StellarAssetClient, TokenClient},
+    token::TokenClient,
     Address, Env, IntoVal, String, Symbol,
 };
-
-fn create_token(env: &Env, amount: i128, recipient: &Address) -> Address {
-    let admin = Address::generate(env);
-    let token = env.register_stellar_asset_contract_v2(admin.clone());
-    let sac = StellarAssetClient::new(env, &token.address());
-    sac.mint(recipient, &amount);
-    token.address()
-}
 
 fn seed_application(
     env: &Env,
@@ -64,7 +57,7 @@ fn seed_application(
 
 /// A pool with `collected` donated and the same amount of `token` held by the
 /// contract. Returns (client, contract_id, pool_id, sponsor, token).
-fn funded_pool(env: &Env, collected: u128) -> (ContractClient<'_>, Address, u32, Address, Address) {
+fn funded_pool(env: &Env, collected: i128) -> (ContractClient<'_>, Address, u32, Address, Address) {
     env.mock_all_auths();
     let contract_id = env.register(Contract, ());
     let client = ContractClient::new(env, &contract_id);
@@ -74,12 +67,12 @@ fn funded_pool(env: &Env, collected: u128) -> (ContractClient<'_>, Address, u32,
         &sponsor,
         &String::from_str(env, "Unallocated Funds"),
         &String::from_str(env, "Tests for withdraw_unallocated_funds"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &200_000u64,
     );
-    client.donate(&pool_id, &sponsor, &collected);
+    donate_funded(&client, &pool_id, &sponsor, &collected);
 
-    let token = create_token(env, collected as i128, &contract_id);
+    let token = client.get_pool_token(&pool_id);
     (client, contract_id, pool_id, sponsor, token)
 }
 
@@ -102,7 +95,7 @@ fn test_sponsor_can_withdraw_unallocated_funds() {
         }])
         .withdraw_unallocated_funds(&pool_id, &token);
 
-    assert_eq!(client.get_pool(&pool_id).3, 0u128);
+    assert_eq!(client.get_pool(&pool_id).3, 0i128);
 }
 
 // ── (2) Unauthorized callers fail ───────────────────────────────────────────
@@ -146,7 +139,7 @@ fn test_failed_unauthorized_withdrawal_leaves_funds_untouched() {
         .try_withdraw_unallocated_funds(&pool_id, &token);
 
     assert!(result.is_err());
-    assert_eq!(client.get_pool(&pool_id).3, 100_000_000u128);
+    assert_eq!(client.get_pool(&pool_id).3, 100_000_000i128);
     assert_eq!(TokenClient::new(&env, &token).balance(&contract_id), 100_000_000i128);
     assert_eq!(TokenClient::new(&env, &token).balance(&attacker), 0i128);
 }
@@ -170,16 +163,17 @@ fn test_withdraws_only_unallocated_portion_and_transfers_it_to_sponsor() {
 
     client.withdraw_unallocated_funds(&pool_id, &token);
 
-    // 100M collected - (60M + 10M) allocated = 30M surplus.
-    assert_eq!(token_client.balance(&sponsor), 30_000_000i128, "sponsor receives the surplus");
-    assert_eq!(token_client.balance(&contract_id), 70_000_000i128, "allocated funds stay in the contract");
-    assert_eq!(client.get_pool(&pool_id).3, 70_000_000u128, "collected drops by the surplus only");
+    // 100M collected - 20M claimed - (60M + 10M) allocated = 10M surplus. The
+    // claim is only seeded as a record, so its 20M is still in the contract.
+    assert_eq!(token_client.balance(&sponsor), 10_000_000i128, "sponsor receives the surplus");
+    assert_eq!(token_client.balance(&contract_id), 90_000_000i128, "allocated funds stay in the contract");
+    assert_eq!(client.get_pool(&pool_id).3, 90_000_000i128, "collected drops by the surplus only");
 }
 
 // ── (5) Nothing left to withdraw ────────────────────────────────────────────
 
 #[test]
-#[should_panic(expected = "No surplus to withdraw")]
+#[should_panic(expected = "Error(Contract, #38)")]
 fn test_fails_when_all_funds_are_allocated() {
     let env = Env::default();
     let (client, contract_id, pool_id, _sponsor, token) = funded_pool(&env, 60_000_000);
@@ -190,7 +184,7 @@ fn test_fails_when_all_funds_are_allocated() {
 }
 
 #[test]
-#[should_panic(expected = "No surplus to withdraw")]
+#[should_panic(expected = "Error(Contract, #38)")]
 fn test_second_withdrawal_fails_once_surplus_is_drained() {
     let env = Env::default();
     let (client, _contract_id, pool_id, _sponsor, token) = funded_pool(&env, 100_000_000);

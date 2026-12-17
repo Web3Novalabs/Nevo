@@ -1,6 +1,7 @@
 #![cfg(test)]
 
 use super::*;
+use crate::test_donate_support::donate_funded;
 use soroban_sdk::{testutils::Address as _, Address, BytesN, Env};
 
 /// Test is_school_registered returns false for unregistered address.
@@ -219,7 +220,7 @@ fn test_is_school_registered_persistence() {
     );
 
     // Make donations to the pool
-    client.donate(&pool_id, &donor, &1_000_000_000i128);
+    donate_funded(&client, &pool_id, &donor, &1_000_000_000i128);
 
     // Verify registration status persists
     assert_eq!(client.is_school_registered(&school), true);

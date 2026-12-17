@@ -200,13 +200,23 @@ describe('ContractService', () => {
     });
 
     it('buildDonateTransaction — source account matches the caller', async () => {
-      const xdrStr = await service.buildDonateTransaction(SOURCE, 5, '250');
+      const xdrStr = await service.buildDonateTransaction(
+        SOURCE,
+        5,
+        TOKEN,
+        '250',
+      );
       const tx = TransactionBuilder.fromXDR(xdrStr, NETWORK) as any;
       expect(tx.source).toBe(SOURCE);
     });
 
     it('buildDonateTransaction — sequence number comes from the loaded account', async () => {
-      const xdrStr = await service.buildDonateTransaction(SOURCE, 5, '250');
+      const xdrStr = await service.buildDonateTransaction(
+        SOURCE,
+        5,
+        TOKEN,
+        '250',
+      );
       const tx = TransactionBuilder.fromXDR(xdrStr, NETWORK) as any;
       expect(tx.sequence).toBe('101');
     });
@@ -234,7 +244,7 @@ describe('ContractService', () => {
             description: 'D',
             applicationDeadline: '2000000000',
           }),
-        () => service.buildDonateTransaction(SOURCE, 1, '100'),
+        () => service.buildDonateTransaction(SOURCE, 1, TOKEN, '100'),
         () => service.buildWithdrawTransaction(SOURCE, 1, TOKEN),
         () => service.buildClosePoolTransaction(SOURCE, 1),
       ];
@@ -283,12 +293,21 @@ describe('ContractService', () => {
     });
 
     it('buildDonateTransaction invokes donate_with_token with (pool_id, donor, token, amount)', async () => {
-      const xdrStr = await service.buildDonateTransaction(SOURCE, 42, '777');
-      const args: xdr.ScVal[] = op.func?.invokeContract?.()?.args?.() ?? [];
-      // arg[1] is the goal
-      expect(args[1].switch().name).toBe('scvI128');
-      expect(args[1].switch().name).not.toBe('scvU128');
-      expect(scValToNative(args[1])).toBe(9999n);
+      const xdrStr = await service.buildDonateTransaction(
+        SOURCE,
+        42,
+        TOKEN,
+        '777',
+      );
+      const invoke = decodeFirstOp(xdrStr).func?.invokeContract?.();
+      expect(invoke?.functionName?.().toString()).toBe('donate_with_token');
+      const args: xdr.ScVal[] = invoke?.args?.() ?? [];
+      expect(args.map((arg) => scValToNative(arg))).toEqual([
+        42,
+        SOURCE,
+        TOKEN,
+        777n,
+      ]);
     });
 
     it('buildCreatePoolTransaction rejects a goal above i128::MAX with a typed error', () => {
@@ -331,8 +350,13 @@ describe('ContractService', () => {
       expect(args[3].str().toString()).toBe('Hello');
     });
 
-    it('buildDonateTransaction encodes poolId as u32', () => {
-      const xdrStr = service.buildDonateTransaction(SOURCE, 42, '100');
+    it('buildDonateTransaction encodes poolId as u32', async () => {
+      const xdrStr = await service.buildDonateTransaction(
+        SOURCE,
+        42,
+        TOKEN,
+        '777',
+      );
       const op = decodeFirstOp(xdrStr);
       const invoke = op.func?.invokeContract?.();
       expect(invoke?.functionName?.().toString()).toBe('donate_with_token');
@@ -353,25 +377,30 @@ describe('ContractService', () => {
 
     it('buildWithdrawTransaction encodes poolId as u32 and token as address', async () => {
       const xdrStr = await service.buildWithdrawTransaction(SOURCE, 9, TOKEN);
-    it('buildDonateTransaction encodes amount as i128', () => {
-      const xdrStr = service.buildDonateTransaction(SOURCE, 1, '777');
+    it('buildDonateTransaction encodes amount as i128', async () => {
+      const xdrStr = await service.buildDonateTransaction(
+        SOURCE,
+        1,
+        TOKEN,
+        '777',
+      );
       const op = decodeFirstOp(xdrStr);
       const args: xdr.ScVal[] = op.func?.invokeContract?.()?.args?.() ?? [];
-      expect(args[1].switch().name).toBe('scvI128');
-      expect(scValToNative(args[1])).toBe(777n);
+      expect(args[3].switch().name).toBe('scvI128');
+      expect(scValToNative(args[3])).toBe(777n);
     });
 
-    it('buildDonateTransaction rejects an amount above i128::MAX with a typed error', () => {
+    it('buildDonateTransaction rejects an amount above i128::MAX with a typed error', async () => {
       const tooLarge = (BigInt('1') << BigInt(127)).toString();
-      expect(() =>
-        service.buildDonateTransaction(SOURCE, 1, tooLarge),
-      ).toThrow(StellarError);
+      await expect(
+        service.buildDonateTransaction(SOURCE, 1, TOKEN, tooLarge),
+      ).rejects.toThrow(StellarError);
     });
 
-    it('buildDonateTransaction rejects a negative amount with a typed error', () => {
-      expect(() => service.buildDonateTransaction(SOURCE, 1, '-5')).toThrow(
-        StellarError,
-      );
+    it('buildDonateTransaction rejects a negative amount with a typed error', async () => {
+      await expect(
+        service.buildDonateTransaction(SOURCE, 1, TOKEN, '-5'),
+      ).rejects.toThrow(StellarError);
     });
 
     it('buildWithdrawTransaction encodes poolId as u32 and token as address', () => {
@@ -485,7 +514,12 @@ describe('ContractService', () => {
         events: { transactionEventsXdr: [], contractEventsXdr: [] },
       } as StellarRpc.Api.GetSuccessfulTransactionResponse);
 
-      const validXdr = await service.buildDonateTransaction(SOURCE, 1, '100');
+      const validXdr = await service.buildDonateTransaction(
+        SOURCE,
+        1,
+        TOKEN,
+        '100',
+      );
       const result = await service.submitSignedXdr(validXdr);
 
       expect(result.txHash).toBe('abc123txhash');
@@ -513,7 +547,12 @@ describe('ContractService', () => {
         events: { transactionEventsXdr: [], contractEventsXdr: [] },
       });
 
-      const validXdr = await service.buildDonateTransaction(SOURCE, 1, '100');
+      const validXdr = await service.buildDonateTransaction(
+        SOURCE,
+        1,
+        TOKEN,
+        '100',
+      );
       const result = await service.submitSignedXdr(validXdr);
       expect(result).toEqual({ txHash: 'failtx', status: 'failed' });
     });
@@ -526,7 +565,12 @@ describe('ContractService', () => {
         latestLedgerCloseTime: 0,
       });
 
-      const validXdr = await service.buildDonateTransaction(SOURCE, 1, '100');
+      const validXdr = await service.buildDonateTransaction(
+        SOURCE,
+        1,
+        TOKEN,
+        '100',
+      );
       await expect(service.submitSignedXdr(validXdr)).rejects.toBeInstanceOf(
         StellarError,
       );
@@ -541,7 +585,12 @@ describe('ContractService', () => {
         latestLedgerCloseTime: 0,
       });
 
-      const validXdr = await service.buildDonateTransaction(SOURCE, 1, '100');
+      const validXdr = await service.buildDonateTransaction(
+        SOURCE,
+        1,
+        TOKEN,
+        '100',
+      );
       await expect(service.submitSignedXdr(validXdr)).rejects.toBeInstanceOf(
         StellarError,
       );
@@ -565,7 +614,12 @@ describe('ContractService', () => {
         oldestLedgerCloseTime: 0,
       });
 
-      const validXdr = await service.buildDonateTransaction(SOURCE, 1, '100');
+      const validXdr = await service.buildDonateTransaction(
+        SOURCE,
+        1,
+        TOKEN,
+        '100',
+      );
       const result = await service.submitSignedXdr(validXdr);
       expect(result).toEqual({ txHash: 'pendtx', status: 'pending' });
     });

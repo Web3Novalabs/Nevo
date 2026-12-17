@@ -1,6 +1,7 @@
 #![cfg(test)]
 
 use super::*;
+use crate::test_donate_support::donate_funded;
 use soroban_sdk::{
     testutils::Address as _, token::StellarAssetClient, Address, Env, String,
 };
@@ -212,13 +213,13 @@ fn test_campaign_multiple_donations() {
     let donor2 = Address::generate(&env);
     let donor3 = Address::generate(&env);
 
-    client.donate(&pool_id, &donor1, &100_000_000u128);
+    donate_funded(&client, &pool_id, &donor1, &100_000_000i128);
     assert_eq!(client.get_total_raised(&pool_id), 100_000_000u128);
 
-    client.donate(&pool_id, &donor2, &200_000_000u128);
+    donate_funded(&client, &pool_id, &donor2, &200_000_000i128);
     assert_eq!(client.get_total_raised(&pool_id), 300_000_000u128);
 
-    client.donate(&pool_id, &donor3, &50_000_000u128);
+    donate_funded(&client, &pool_id, &donor3, &50_000_000i128);
     assert_eq!(client.get_total_raised(&pool_id), 350_000_000u128);
 }
 
@@ -240,11 +241,11 @@ fn test_campaign_reaches_goal() {
     );
 
     let donor1 = Address::generate(&env);
-    client.donate(&pool_id, &donor1, &300_000_000u128);
+    donate_funded(&client, &pool_id, &donor1, &300_000_000i128);
     assert_eq!(client.get_total_raised(&pool_id), 300_000_000u128);
 
     let donor2 = Address::generate(&env);
-    client.donate(&pool_id, &donor2, &200_000_000u128);
+    donate_funded(&client, &pool_id, &donor2, &200_000_000i128);
     assert_eq!(client.get_total_raised(&pool_id), goal);
 
     let pool = client.get_pool(&pool_id);
@@ -271,7 +272,7 @@ fn test_campaign_rejects_donations_after_goal() {
         &200_000u64,
     );
 
-    client.donate(&pool_id, &donor, &goal);
+    donate_funded(&client, &pool_id, &donor, &goal);
 
     let pool = client.get_pool(&pool_id);
     assert_eq!(pool.3, goal);
@@ -301,11 +302,11 @@ fn test_campaign_donations_fail_after_close() {
         &200_000u64,
     );
 
-    client.donate(&pool_id, &Address::generate(&env), &500_000_000u128);
+    donate_funded(&client, &pool_id, &Address::generate(&env), &500_000_000i128);
     client.set_pool_state(&pool_id, &PoolState::Disbursed);
     client.close_pool(&pool_id);
 
-    client.donate(&pool_id, &Address::generate(&env), &100_000_000u128);
+    donate_funded(&client, &pool_id, &Address::generate(&env), &100_000_000i128);
 }
 
 /// Test 5: All balances and metrics correct throughout lifecycle
@@ -332,18 +333,18 @@ fn test_campaign_balances_correct_throughout() {
 
     // First donation
     let donor1 = Address::generate(&env);
-    client.donate(&pool_id, &donor1, &400_000_000u128);
+    donate_funded(&client, &pool_id, &donor1, &400_000_000i128);
     assert_eq!(client.get_total_raised(&pool_id), 400_000_000u128);
     assert_eq!(client.get_contribution(&pool_id, &donor1), 400_000_000u128);
 
     // Second donation
     let donor2 = Address::generate(&env);
-    client.donate(&pool_id, &donor2, &300_000_000u128);
+    donate_funded(&client, &pool_id, &donor2, &300_000_000i128);
     assert_eq!(client.get_total_raised(&pool_id), 700_000_000u128);
     assert_eq!(client.get_contribution(&pool_id, &donor2), 300_000_000u128);
 
     // Third donation from first donor
-    client.donate(&pool_id, &donor1, &300_000_000u128);
+    donate_funded(&client, &pool_id, &donor1, &300_000_000i128);
     assert_eq!(client.get_total_raised(&pool_id), goal);
     assert_eq!(client.get_contribution(&pool_id, &donor1), 700_000_000u128);
 
@@ -371,10 +372,10 @@ fn test_campaign_donations_fail_when_paused() {
         &200_000u64,
     );
 
-    client.donate(&pool_id, &Address::generate(&env), &100_000_000u128);
+    donate_funded(&client, &pool_id, &Address::generate(&env), &100_000_000i128);
     client.set_pool_state(&pool_id, &PoolState::Paused);
 
-    client.donate(&pool_id, &Address::generate(&env), &100_000_000u128);
+    donate_funded(&client, &pool_id, &Address::generate(&env), &100_000_000i128);
 }
 
 /// Test 7: Donations to a Cancelled campaign fail
@@ -394,10 +395,10 @@ fn test_campaign_donations_fail_when_cancelled() {
         &200_000u64,
     );
 
-    client.donate(&pool_id, &Address::generate(&env), &100_000_000u128);
+    donate_funded(&client, &pool_id, &Address::generate(&env), &100_000_000i128);
     client.set_pool_state(&pool_id, &PoolState::Cancelled);
 
-    client.donate(&pool_id, &Address::generate(&env), &100_000_000u128);
+    donate_funded(&client, &pool_id, &Address::generate(&env), &100_000_000i128);
 }
 
 /// Test 8: Token-based donations throughout lifecycle

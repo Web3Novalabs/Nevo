@@ -11,6 +11,7 @@
 //! 5. Multi-student scenario: each student's milestone list is isolated.
 
 use super::*;
+use crate::test_donate_support::donate_funded_in;
 use soroban_sdk::{
     testutils::{Address as _, MockAuth, MockAuthInvoke},
     token::StellarAssetClient,
@@ -62,7 +63,7 @@ fn setup_with_approval(
     let token = create_token(env, donated_amount, &contract_id);
 
     // Donate to give the pool liquidity.
-    client.donate(&pool_id, &Address::generate(env), &donated_amount);
+    donate_funded_in(&client, &pool_id, &Address::generate(env), &token, &donated_amount);
 
     let student = Address::generate(env);
     client.apply_to_pool(&pool_id, &student, &String::from_str(env, "application"));
@@ -147,7 +148,7 @@ fn test_milestone_sum_mismatch_after_approved_amount_set() {
     );
 
     let token = create_token(&env, donated, &contract_id);
-    client.donate(&pool_id, &Address::generate(&env), &donated);
+    donate_funded_in(&client, &pool_id, &Address::generate(&env), &token, &donated);
 
     let student = Address::generate(&env);
     client.apply_to_pool(&pool_id, &student, &String::from_str(&env, "app"));
@@ -209,7 +210,7 @@ fn test_milestones_start_unreleased_before_any_release_call() {
 
     // Mint tokens to the contract so claim_funds transfer succeeds.
     let token = create_token(&env, donated, &contract_id);
-    client.donate(&pool_id, &Address::generate(&env), &donated);
+    donate_funded_in(&client, &pool_id, &Address::generate(&env), &token, &donated);
 
     let student = Address::generate(&env);
     client.apply_to_pool(&pool_id, &student, &String::from_str(&env, "application"));
@@ -279,7 +280,7 @@ fn test_releasing_one_milestone_flips_its_flag_to_true() {
     );
 
     let token = create_token(&env, donated, &contract_id);
-    client.donate(&pool_id, &Address::generate(&env), &donated);
+    donate_funded_in(&client, &pool_id, &Address::generate(&env), &token, &donated);
 
     let student = Address::generate(&env);
     client.apply_to_pool(&pool_id, &student, &String::from_str(&env, "app"));

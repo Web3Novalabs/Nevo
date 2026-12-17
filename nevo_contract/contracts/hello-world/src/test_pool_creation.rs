@@ -1,6 +1,7 @@
 #![cfg(test)]
 
 use super::*;
+use crate::test_donate_support::donate_funded;
 use soroban_sdk::{
     testutils::Address as _, Address, Env, String,
 };
@@ -105,7 +106,7 @@ fn test_create_pool_state_initialized_active() {
 
     // Pool should be in Active state - donate should succeed (Active is the only accepting state)
     let donor = Address::generate(&env);
-    client.donate(&pool_id, &donor, &100_000_000u128);
+    donate_funded(&client, &pool_id, &donor, &100_000_000i128);
 
     let pool = client.get_pool(&pool_id);
     assert_eq!(pool.3, 100_000_000u128);

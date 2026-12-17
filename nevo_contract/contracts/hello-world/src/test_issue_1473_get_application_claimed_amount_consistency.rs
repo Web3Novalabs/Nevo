@@ -1,6 +1,7 @@
 #![cfg(test)]
 
 use crate::{test_issues::approve_application_for_test, Contract, ContractClient};
+use crate::test_donate_support::donate_funded_in;
 use soroban_sdk::{testutils::Address as _, Address, BytesN, Env, String};
 
 fn create_token(env: &Env, amount: i128, recipient: &Address) -> Address {
@@ -91,7 +92,7 @@ fn test_issue_1473_both_getters_agree_after_partial_claim() {
 
     let token = create_token(&env, 600i128, &contract_id);
     client.set_pool_token(&pool_id, &token);
-    client.donate(&pool_id, &sponsor, &500i128);
+    donate_funded_in(&client, &pool_id, &sponsor, &token, &500i128);
 
     client.claim_funds(&student, &pool_id, &100i128, &token);
 

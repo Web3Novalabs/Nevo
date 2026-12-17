@@ -1,6 +1,7 @@
 #![cfg(test)]
 
 use super::*;
+use crate::test_donate_support::donate_funded;
 use soroban_sdk::{
     testutils::Address as _, Address, Env, String,
 };
@@ -198,10 +199,10 @@ fn test_get_total_raised_after_donations() {
     let donor1 = Address::generate(&env);
     let donor2 = Address::generate(&env);
 
-    client.donate(&pool_id, &donor1, &50_000_000u128);
+    donate_funded(&client, &pool_id, &donor1, &50_000_000i128);
     assert_eq!(client.get_total_raised(&pool_id), 50_000_000u128);
 
-    client.donate(&pool_id, &donor2, &30_000_000u128);
+    donate_funded(&client, &pool_id, &donor2, &30_000_000i128);
     assert_eq!(client.get_total_raised(&pool_id), 80_000_000u128);
 }
 
@@ -225,11 +226,11 @@ fn test_get_contribution_tracks_individual_amounts() {
 
     assert_eq!(client.get_contribution(&pool_id, &donor), 0u128);
 
-    client.donate(&pool_id, &donor, &100_000_000u128);
+    donate_funded(&client, &pool_id, &donor, &100_000_000i128);
     assert_eq!(client.get_contribution(&pool_id, &donor), 100_000_000u128);
 
     // Second donation from same donor adds to total
-    client.donate(&pool_id, &donor, &50_000_000u128);
+    donate_funded(&client, &pool_id, &donor, &50_000_000i128);
     assert_eq!(client.get_contribution(&pool_id, &donor), 150_000_000u128);
 }
 
@@ -252,14 +253,14 @@ fn test_get_donor_count_after_unique_donors() {
     assert_eq!(client.get_donor_count(&pool_id), 0);
 
     let donor1 = Address::generate(&env);
-    client.donate(&pool_id, &donor1, &10_000_000u128);
+    donate_funded(&client, &pool_id, &donor1, &10_000_000i128);
     assert_eq!(client.get_donor_count(&pool_id), 1);
 
     let donor2 = Address::generate(&env);
-    client.donate(&pool_id, &donor2, &20_000_000u128);
+    donate_funded(&client, &pool_id, &donor2, &20_000_000i128);
     assert_eq!(client.get_donor_count(&pool_id), 2);
 
-    client.donate(&pool_id, &donor1, &30_000_000u128);
+    donate_funded(&client, &pool_id, &donor1, &30_000_000i128);
     assert_eq!(client.get_donor_count(&pool_id), 2);
 }
 

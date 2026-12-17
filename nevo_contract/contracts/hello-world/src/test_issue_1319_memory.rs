@@ -18,6 +18,7 @@
 //                                             exact at scale.
 
 use super::*;
+use crate::test_donate_support::{donate_funded, ensure_pool_token};
 use crate::test_issues::approve_application_for_test;
 use soroban_sdk::{
     testutils::{storage::Persistent as _, Address as _},
@@ -57,11 +58,11 @@ fn test_repeating_an_operation_stops_growing_storage() {
     let pool_id = create_pool(&client, &env, 1_000_000u128);
 
     let alice = Address::generate(&env);
-    client.donate(&pool_id, &alice, &1u128);
+    donate_funded(&client, &pool_id, &alice, &1i128);
     let after_first = entries(&env, &contract_id);
 
     for _ in 0..50 {
-        client.donate(&pool_id, &alice, &1u128);
+        donate_funded(&client, &pool_id, &alice, &1i128);
     }
     let after_fifty = entries(&env, &contract_id);
 
@@ -92,7 +93,7 @@ fn test_refused_operations_leave_no_storage_behind() {
         &school,
         &100_000u64,
     );
-    client.donate(&pool_id, &Address::generate(&env), &100_000u128);
+    donate_funded(&client, &pool_id, &Address::generate(&env), &100_000i128);
     client.set_pool_state(&pool_id, &PoolState::Active);
 
     let student = Address::generate(&env);
@@ -136,10 +137,11 @@ fn test_storage_grows_with_entities_not_with_call_volume() {
     // Twenty donations from one donor.
     let (client, contract_id) = setup(&env);
     let pool_id = create_pool(&client, &env, 1_000_000u128);
+    ensure_pool_token(&client, &pool_id);
     let start = entries(&env, &contract_id);
     let alice = Address::generate(&env);
     for _ in 0..20 {
-        client.donate(&pool_id, &alice, &1u128);
+        donate_funded(&client, &pool_id, &alice, &1i128);
     }
     let one_donor_cost = entries(&env, &contract_id) - start;
 
@@ -148,9 +150,10 @@ fn test_storage_grows_with_entities_not_with_call_volume() {
     env2.mock_all_auths();
     let (client2, contract_id2) = setup(&env2);
     let pool_id2 = create_pool(&client2, &env2, 1_000_000u128);
+    ensure_pool_token(&client2, &pool_id2);
     let start2 = entries(&env2, &contract_id2);
     for _ in 0..20 {
-        client2.donate(&pool_id2, &Address::generate(&env2), &1u128);
+        donate_funded(&client2, &pool_id2, &Address::generate(&env2), &1i128);
     }
     let many_donor_cost = entries(&env2, &contract_id2) - start2;
 
@@ -231,7 +234,7 @@ fn test_per_donor_records_stay_exact_at_scale() {
     let mut amounts = Vec::new(&env);
     for i in 1..=50u128 {
         let donor = Address::generate(&env);
-        client.donate(&pool_id, &donor, &(i * 7u128));
+        donate_funded(&client, &pool_id, &donor, &(i as i128 * 7));
         donors.push_back(donor);
         amounts.push_back(i * 7u128);
     }

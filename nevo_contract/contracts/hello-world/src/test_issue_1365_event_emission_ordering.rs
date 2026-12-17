@@ -7,6 +7,7 @@
 //! privileged paths.
 
 use super::*;
+use crate::test_donate_support::donate_funded_in;
 use soroban_sdk::{
     testutils::{Address as _, Events, Ledger},
     token::{StellarAssetClient, TokenClient},
@@ -182,7 +183,7 @@ fn test_apply_approve_donate_disburse_close_flow_emits_events_in_order() {
         (student.clone(), true).into_val(&env),
     );
 
-    s.client.donate(&s.pool_id, &donor, &400i128);
+    donate_funded_in(&s.client, &s.pool_id, &donor, &s.token, &400i128);
     assert_single_event(
         &env,
         &s.contract_id,
@@ -241,7 +242,7 @@ fn test_each_state_mutating_call_emits_at_least_one_event() {
         .approve_application(&s.pool_id, &s.school, &student, &true);
     assert!(event_count(&env, &s.contract_id) >= 1, "approve_application");
 
-    s.client.donate(&s.pool_id, &donor, &200i128);
+    donate_funded_in(&s.client, &s.pool_id, &donor, &s.token, &200i128);
     assert!(event_count(&env, &s.contract_id) >= 1, "donate");
 
     s.client
@@ -270,8 +271,8 @@ fn test_donation_payload_reports_final_collected_total() {
     let s = setup(&env);
     let donor = Address::generate(&env);
 
-    s.client.donate(&s.pool_id, &donor, &300i128);
-    s.client.donate(&s.pool_id, &donor, &200i128);
+    donate_funded_in(&s.client, &s.pool_id, &donor, &s.token, &300i128);
+    donate_funded_in(&s.client, &s.pool_id, &donor, &s.token, &200i128);
 
     let total = s.client.get_total_raised(&s.pool_id);
     assert_eq!(total, 500);
@@ -291,7 +292,7 @@ fn test_goal_reaching_donation_payload_matches_completed_pool() {
     let s = setup(&env);
     let donor = Address::generate(&env);
 
-    s.client.donate(&s.pool_id, &donor, &GOAL);
+    donate_funded_in(&s.client, &s.pool_id, &donor, &s.token, &GOAL);
 
     assert_single_event(
         &env,
@@ -400,7 +401,7 @@ fn test_single_actions_emit_exactly_one_event() {
         .approve_application(&s.pool_id, &s.school, &student, &true);
     assert_eq!(event_count(&env, &s.contract_id), 1, "approve_application");
 
-    s.client.donate(&s.pool_id, &donor, &100i128);
+    donate_funded_in(&s.client, &s.pool_id, &donor, &s.token, &100i128);
     assert_eq!(event_count(&env, &s.contract_id), 1, "donate");
 
     s.client.set_pool_state(&s.pool_id, &PoolState::Disbursed);

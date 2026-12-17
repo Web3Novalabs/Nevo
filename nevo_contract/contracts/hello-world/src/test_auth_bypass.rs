@@ -10,6 +10,7 @@
 //! (5) User-specific data isolated
 
 use super::*;
+use crate::test_donate_support::{donate_funded, donate_funded_in};
 use crate::test_issues::approve_application_for_test;
 use soroban_sdk::{
     testutils::{Address as _, MockAuth, MockAuthInvoke},
@@ -556,7 +557,7 @@ fn test_user_data_isolation_applications_and_claims() {
     );
 
     // Provide collected funds to pool
-    client.donate(&pool_id, &admin, &500_000u128);
+    donate_funded_in(&client, &pool_id, &admin, &token, &500_000i128);
 
     // Student A claims partial funds
     client.claim_funds(&student_a, &pool_id, &10_000i128, &token);
@@ -587,15 +588,15 @@ fn test_user_data_isolation_donor_contributions() {
         &100_000u64,
     );
 
-    client.donate(&pool_id, &donor_1, &1_000_000u128);
-    client.donate(&pool_id, &donor_2, &2_500_000u128);
+    donate_funded(&client, &pool_id, &donor_1, &1_000_000i128);
+    donate_funded(&client, &pool_id, &donor_2, &2_500_000i128);
 
     assert_eq!(client.get_contribution(&pool_id, &donor_1), 1_000_000u128);
     assert_eq!(client.get_contribution(&pool_id, &donor_2), 2_500_000u128);
     assert_eq!(client.get_donor_count(&pool_id), 2);
 
     // Donor 1 donates again
-    client.donate(&pool_id, &donor_1, &500_000u128);
+    donate_funded(&client, &pool_id, &donor_1, &500_000i128);
 
     // Donor 1 updated, Donor 2 untouched, donor count unchanged
     assert_eq!(client.get_contribution(&pool_id, &donor_1), 1_500_000u128);
