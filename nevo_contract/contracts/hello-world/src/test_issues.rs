@@ -38,6 +38,7 @@ fn test_emergency_withdrawal_at_grace_period_boundary() {
         &100_000u64,
     );
 
+    client.donate(&pool_id, &creator, &100_000_000u128);
     client.request_emergency_withdraw(&admin, &pool_id, &token, &100_000_000i128);
 
     // Advance time exactly to grace period boundary (86400 seconds)
@@ -69,6 +70,7 @@ fn test_emergency_withdrawal_before_grace_period_fails() {
         &100_000u64,
     );
 
+    client.donate(&pool_id, &creator, &100_000_000u128);
     client.request_emergency_withdraw(&admin, &pool_id, &token, &100_000_000i128);
 
     // Advance time to 1 second before grace period (86399 seconds)
@@ -101,6 +103,7 @@ fn test_grace_period_calculation_with_different_timestamps() {
 
     // Set initial timestamp to a non-zero value
     env.ledger().set_timestamp(1000);
+    client.donate(&pool_id, &creator, &100_000_000u128);
     client.request_emergency_withdraw(&admin, &pool_id, &token, &100_000_000i128);
 
     // Advance time past grace period (1000 + 86400 + 1 = 87401)
@@ -132,6 +135,7 @@ fn test_emergency_withdrawal_token_transfer() {
         &100_000u64,
     );
 
+    client.donate(&pool_id, &creator, &(withdrawal_amount as u128));
     client.request_emergency_withdraw(&admin, &pool_id, &token, &withdrawal_amount);
 
     // Advance time past grace period
@@ -316,6 +320,7 @@ fn test_valid_admin_requests_emergency_withdrawal() {
     );
 
     // Valid admin should successfully request emergency withdrawal
+    client.donate(&pool_id, &creator, &100_000_000u128);
     client.request_emergency_withdraw(&admin, &pool_id, &token, &100_000_000i128);
 
     // Verify request was stored
@@ -355,7 +360,7 @@ fn test_non_admin_request_emergency_withdrawal_fails() {
 
 /// Test 3: Test duplicate requests fail with EmergencyWithdrawalAlreadyRequested
 #[test]
-#[should_panic(expected = "EmergencyWithdrawalAlreadyRequested")]
+#[should_panic(expected = "Error(Contract, #15)")]
 fn test_duplicate_emergency_withdrawal_request_fails() {
     let env = Env::default();
     env.mock_all_auths();
@@ -376,6 +381,7 @@ fn test_duplicate_emergency_withdrawal_request_fails() {
     );
 
     // First request should succeed
+    client.donate(&pool_id, &creator, &100_000_000u128);
     client.request_emergency_withdraw(&admin, &pool_id, &token, &100_000_000i128);
 
     // Second request should fail with EmergencyWithdrawalAlreadyRequested
@@ -404,6 +410,7 @@ fn test_execute_emergency_withdraw_before_grace_period_fails() {
         &100_000u64,
     );
 
+    client.donate(&pool_id, &creator, &100_000_000u128);
     client.request_emergency_withdraw(&admin, &pool_id, &token, &100_000_000i128);
 
     // Don't advance time - should fail immediately

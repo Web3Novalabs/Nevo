@@ -35,6 +35,11 @@ These errors are encoded as numeric codes and returned via `env.panic_with_error
 | 12 | `PoolNotExpired` | 422 | Pool deadline has not passed or grace period hasn't elapsed |
 | 13 | `NoContributionToRefund` | 404 | Donor has no recorded contribution to refund |
 | 14 | `SchoolNotRegistered` | 404 | School address is not registered in the system |
+| 15 | `EmergencyWithdrawalAlreadyRequested` | 409 | An emergency withdrawal is already pending for the pool |
+| 16 | `EmergencyWithdrawalNotRequested` | 404 | No emergency withdrawal is pending for the pool |
+| 17 | `InsufficientPoolFunds` | 422 | Amount exceeds the pool's own remaining `collected` balance |
+| 18 | `EmergencyRequesterNotAdmin` | 403 | The admin who requested the emergency withdrawal has since been replaced |
+| 19 | `InvalidAmount` | 400 | Amount must be strictly positive |
 
 ### Functions by Error
 
@@ -346,6 +351,18 @@ try {
 
 ---
 
+#### Emergency withdrawal errors (Codes 15–19)
+
+**Raised by:**
+- `request_emergency_withdraw()` - `InvalidAmount` (amount ≤ 0), `EmergencyWithdrawalAlreadyRequested` (a request is already pending), `InsufficientPoolFunds` (amount > pool `collected`)
+- `execute_emergency_withdraw()` - `EmergencyWithdrawalNotRequested`, `EmergencyRequesterNotAdmin` (admin rotated after the request)
+- `cancel_emergency_withdraw()` - `EmergencyWithdrawalNotRequested`
+- `refund_donation()` - `InsufficientPoolFunds` (contribution exceeds what is left in the pool, e.g. after an emergency withdrawal)
+
+**Meaning:** A pending request pauses the pool. Executing it moves the pool to `Cancelled` and withdraws at most the pool's own `collected` balance. If the admin changed after the request, the new admin must `cancel_emergency_withdraw()` and request again. After an emergency withdrawal, donors can be refunded on-chain only from what is left in the pool.
+
+---
+
 ## String Panic Messages
 
 These are ad-hoc panic messages (not part of the `#[contracterror]` enum). While they should be replaced with typed errors over time, integrators should be aware of them as they may be encountered in production.
@@ -365,8 +382,7 @@ These are ad-hoc panic messages (not part of the `#[contracterror]` enum). While
 | `"Deadline must be in the future"` | `set_pool_deadline()` | Deadline ≤ current ledger sequence | Use a future timestamp |
 | `"InvalidAmount"` | `set_pool_state()` | Amount argument is ≤ 0 | Provide positive amount |
 | `"Error(Auth, InvalidAction)"` | `admin_confirm_emergency_withdrawal()` | Caller is not the admin (legacy error) | Only admin can perform this action |
-| `"EmergencyWithdrawalAlreadyRequested"` | `request_emergency_withdrawal()` | Emergency withdrawal already pending | Complete or cancel existing request first |
-| `"Grace period not elapsed"` | `confirm_emergency_withdrawal()` | Less than 24 hours have elapsed since request | Wait for grace period to complete |
+| `"Grace period not elapsed"` | `execute_emergency_withdraw()` | Less than 24 hours have elapsed since request | Wait for grace period to complete |
 | `"Insolvency: locked funds exceed collected"` | `withdraw_unallocated_funds()` | Pool accounting is inconsistent | This should never happen; report as bug |
 
 ---
