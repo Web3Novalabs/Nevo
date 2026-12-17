@@ -158,17 +158,21 @@ fn test_zero_or_negative_token_donation_rejected() {
 // (2) Addition overflow prevented
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// collected amount uses checked addition and rejects a total that would wrap.
+/// `donate_with_token` uses checked addition: a contribution that would push
+/// `collected` past i128::MAX is rejected with `AmountOverflow` (#34).
 #[test]
-#[should_panic(expected = "Collected amount overflow")]
 fn test_collected_amount_addition_overflow_rejected() {
     let env = Env::default();
     env.mock_all_auths();
     let contract_id = env.register(Contract, ());
     let client = ContractClient::new(&env, &contract_id);
 
+    let admin = Address::generate(&env);
+    client.set_admin(&admin);
+
     let donor = Address::generate(&env);
     let token = create_token(&env, 1_000i128, &donor);
+    client.set_crowdfunding_token(&admin, &token);
     let (pool_id, _) = new_pool(&env, &client, i128::MAX);
 
     // Push collected to the maximum i128 range
@@ -177,12 +181,15 @@ fn test_collected_amount_addition_overflow_rejected() {
     client.set_pool_state(&pool_id, &PoolState::Active);
 
     // Any further contribution must overflow checked_add rather than wrap
-    client.donate_with_token(&pool_id, &donor, &token, &1i128);
+    assert_eq!(
+        client.try_donate_with_token(&pool_id, &donor, &token, &1i128),
+        Err(Ok(crate::test_support::contract_err(ContractError::AmountOverflow)))
+    );
 }
 
-/// Summing milestone amounts uses checked addition and rejects overflow.
+/// Summing milestone amounts uses checked addition and rejects overflow with
+/// `AmountOverflow` (#34).
 #[test]
-#[should_panic(expected = "Milestone amount overflow")]
 fn test_milestone_sum_overflow_rejected() {
     let env = Env::default();
     env.mock_all_auths();
@@ -198,7 +205,13 @@ fn test_milestone_sum_overflow_rejected() {
 
     client.apply_to_pool(&pool_id, &student, &String::from_str(&env, "Application"));
     approve_application_for_test(&env, &contract_id, &client, pool_id, &school, &student, true);
-    client.setup_application_milestones(&pool_id, &student, &milestones);
+    // No public entrypoint sets `approved_amount`; seed it so the sum check is reached.
+    crate::test_support::seed_approved_amount(&env, &contract_id, pool_id, &student, 1_000i128);
+
+    assert_eq!(
+        client.try_setup_application_milestones(&pool_id, &student, &milestones),
+        Err(Ok(crate::test_support::contract_err(ContractError::AmountOverflow)))
+    );
 }
 
 /// In withdraw_unallocated_funds, summing locked amounts checked_add prevents overflow.

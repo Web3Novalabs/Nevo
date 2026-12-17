@@ -30,6 +30,8 @@
 
 #![cfg_attr(not(test), no_std)]
 
+mod validation;
+
 use soroban_sdk::{
     contract, contracterror, contractimpl, contracttype, symbol_short, token, Address, BytesN, Env,
     String, Symbol, Vec,
@@ -95,6 +97,9 @@ const MAX_POOL_DEADLINE_LEDGERS: u32 = 10 * 365 * 24 * 3600 / 5;
 
 // Pool metadata validation constraints
 const MAX_TITLE_LENGTH: u32 = 256;
+/// Maximum size of `application_data` in bytes (issue #1814). Anything larger
+/// should be stored off-chain and referenced by hash/CID instead.
+const MAX_APPLICATION_DATA_LENGTH: u32 = 1024;
 const MAX_DESCRIPTION_LENGTH: usize = 500;
 const POOL_METADATA_PREFIX: &str = "metadata";
 const MAX_URL_LENGTH: usize = 256;
@@ -224,6 +229,10 @@ pub enum ContractError {
     /// `withdraw_unallocated_funds` called when no unallocated surplus remains.
     NoSurplusToWithdraw = 38,
     CrowdfundingTokenNotSet = 39,
+    /// Pool title exceeds `MAX_TITLE_LENGTH` bytes.
+    TitleTooLong = 40,
+    /// `application_data` exceeds `MAX_APPLICATION_DATA_LENGTH` bytes.
+    ApplicationDataTooLong = 41,
 }
 
 // Helper functions for timestamp/deadline edge-case tests
@@ -596,24 +605,7 @@ impl Contract {
         goal: i128,
         application_deadline: u64,
     ) -> u32 {
-        if title.len() == 0 {
-            env.panic_with_error(ContractError::InvalidPoolName);
-        }
-        if description.len() == 0 {
-            panic!("Description cannot be empty");
-        }
-        if goal == 0 {
-            env.panic_with_error(ContractError::InvalidPoolTarget);
-        }
-        if description.len() as u32 > MAX_DESCRIPTION_LENGTH as u32 {
-            panic!("Description exceeds maximum length");
-        }
-        if goal == 0 {
-            env.panic_with_error(ContractError::InvalidPoolTarget);
-        }
-        if application_deadline == 0 {
-            env.panic_with_error(ContractError::InvalidPoolDeadline);
-        }
+        validation::validate_pool_input(&env, &title, &description, goal, application_deadline);
 
         let pool_count_key = Symbol::new(&env, POOL_COUNT);
         let mut pool_count: u32 = env
@@ -622,7 +614,7 @@ impl Contract {
             .get::<_, u32>(&pool_count_key)
             .unwrap_or(0);
 
-        let pool_id = pool_count + 1;
+        let pool_id = validation::checked_increment(&env, pool_count);
         pool_count = pool_id;
 
         let metadata_key = (Symbol::new(&env, "metadata"), pool_id);
@@ -935,7 +927,8 @@ impl Contract {
             env.panic_with_error(ContractError::CampaignExpired);
         }
 
-        let new_collected = pool.collected + amount;
+        validation::validate_positive_amount(&env, amount);
+        let new_collected = validation::checked_add_amount(&env, pool.collected, amount);
         let next_state = if new_collected >= pool.goal {
             PoolState::Completed
         } else {
@@ -968,7 +961,7 @@ impl Contract {
                 .unwrap_or(0);
             env.storage()
                 .persistent()
-                .set(&count_key, &(donor_count + 1));
+                .set(&count_key, &validation::checked_increment(&env, donor_count));
             extend_persistent_ttl(&env, &count_key);
         } else {
             extend_persistent_ttl(&env, &donor_key);
@@ -979,7 +972,7 @@ impl Contract {
         let current_contrib: i128 = env.storage().persistent().get(&contrib_key).unwrap_or(0);
         env.storage()
             .persistent()
-            .set(&contrib_key, &(current_contrib + amount));
+            .set(&contrib_key, &validation::checked_add_amount(&env, current_contrib, amount));
         extend_persistent_ttl(&env, &contrib_key);
     }
 
@@ -1215,6 +1208,7 @@ impl Contract {
     /// - `ContractError::CampaignExpired` if the application deadline has passed
     pub fn apply_to_pool(env: Env, pool_id: u32, student: Address, application_data: String) {
         student.require_auth();
+        validation::validate_application_data(&env, &application_data);
 
         let pool: Pool = env
             .storage()
@@ -1249,7 +1243,7 @@ impl Contract {
             .persistent()
             .get::<_, u32>(&count_key)
             .unwrap_or(0);
-        app_count += 1;
+        app_count = validation::checked_increment(&env, app_count);
 
         let app_key = (Symbol::new(&env, APPLICATION_PREFIX), pool_id, app_count);
         env.storage().persistent().set(
@@ -1977,7 +1971,7 @@ impl Contract {
         let pool_claimed_key = (Symbol::new(&env, POOL_CLAIMED_PREFIX), pool_id);
         storage.set(&pool_claimed_key, &pool_total);
         extend_persistent_ttl(&env, &pool_claimed_key);
-        storage.set(&unclaimed_fees_key, &(current_fees + fee));
+        storage.set(&unclaimed_fees_key, &validation::checked_add_amount(&env, current_fees, fee));
         extend_persistent_ttl(&env, &unclaimed_fees_key);
 
         let token_client = token::Client::new(&env, &token_address);
@@ -2329,10 +2323,7 @@ impl Contract {
         let token_client = token::Client::new(&env, &token_address);
         token_client.transfer(&donor, &env.current_contract_address(), &amount);
 
-        let new_collected = pool
-            .collected
-            .checked_add(amount)
-            .expect("Collected amount overflow");
+        let new_collected = validation::checked_add_amount(&env, pool.collected, amount);
 
         let updated_pool = Pool {
             collected: new_collected,
@@ -2357,7 +2348,7 @@ impl Contract {
                 .unwrap_or(0);
             env.storage()
                 .persistent()
-                .set(&(pool_id, "d_count"), &(donor_count + 1));
+                .set(&(pool_id, "d_count"), &validation::checked_increment(&env, donor_count));
         }
 
         // Track individual donor's total contribution
@@ -2365,7 +2356,7 @@ impl Contract {
         let current_contrib: i128 = env.storage().persistent().get(&contrib_key).unwrap_or(0);
         env.storage()
             .persistent()
-            .set(&contrib_key, &(current_contrib + amount));
+            .set(&contrib_key, &validation::checked_add_amount(&env, current_contrib, amount));
     }
 
     /// Request an emergency withdrawal for a pool.
@@ -2413,6 +2404,8 @@ impl Contract {
         if pool.state != PoolState::Active {
             env.panic_with_error(ContractError::InvalidPoolState);
         }
+
+        validation::validate_positive_amount(&env, amount);
 
         let withdrawal_key = (Symbol::new(&env, EMERGENCY_WITHDRAWAL_PREFIX), pool_id);
         if env.storage().persistent().has(&withdrawal_key) {
@@ -2540,7 +2533,7 @@ impl Contract {
                 .unwrap_or(0);
             env.storage()
                 .persistent()
-                .set(&unclaimed_key, &(current_unclaimed + fee));
+                .set(&unclaimed_key, &validation::checked_add_amount(&env, current_unclaimed, fee));
 
             // Emit fee payment event
             env.events().publish((FEE_PAID,), (creator.clone(), fee));
@@ -2682,6 +2675,16 @@ impl Contract {
         MAX_DESCRIPTION_LENGTH as u32
     }
 
+    /// Return the maximum allowed length (bytes) for pool titles.
+    pub fn get_max_title_length(_env: Env) -> u32 {
+        MAX_TITLE_LENGTH
+    }
+
+    /// Return the maximum allowed length (bytes) for `application_data`.
+    pub fn get_max_application_data_length(_env: Env) -> u32 {
+        MAX_APPLICATION_DATA_LENGTH
+    }
+
     // ─── Upgrade / Versioning (Issue #1657) ──────────────────────────────────
 
     /// Return the current contract release version.
@@ -2758,6 +2761,8 @@ mod test_issue_1331_withdraw_unallocated_funds;
 mod test_issue_1332_claim_protocol_fees;
 #[cfg(test)]
 mod test_issue_1333_creation_fee_config;
+#[cfg(test)]
+mod test_issue_1814_input_bounds;
 #[cfg(test)]
 mod test_issue_1334_get_pool_metadata;
 #[cfg(test)]

@@ -4,34 +4,12 @@
 //! `approved_amount`, not the pool goal.
 
 use super::*;
+use crate::test_support::seed_approved_amount;
 use soroban_sdk::{testutils::Address as _, vec, Address, BytesN, Env, IntoVal, String};
 
 const GOAL: i128 = 1_000_000;
 
 const APPROVED_AMOUNT: i128 = 600_000;
-
-/// The contract exposes no public entrypoint that sets an application's
-/// `approved_amount` (it stays 0 until the first claim), so milestone setup
-/// cannot be reached through the public API alone. Seed the value directly in
-/// contract storage so the milestone validation itself can be exercised.
-fn seed_approved_amount(
-    env: &Env,
-    contract_id: &Address,
-    pool_id: u32,
-    student: &Address,
-    approved_amount: i128,
-) {
-    env.as_contract(contract_id, || {
-        let key = (
-            Symbol::new(env, CLAIMED_AMOUNT_PREFIX),
-            pool_id,
-            student.clone(),
-        );
-        let mut application: Application = env.storage().persistent().get(&key).unwrap();
-        application.approved_amount = approved_amount;
-        env.storage().persistent().set(&key, &application);
-    });
-}
 
 /// Creates a school-linked pool with `GOAL` and an application approved for
 /// `approved_amount`, so `setup_application_milestones` reaches its milestone

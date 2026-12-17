@@ -4,7 +4,8 @@
 //!
 //! On main only the two description checks still panic with raw strings;
 //! an empty title already uses the typed `ContractError::InvalidPoolName`,
-//! there is no title-length check, and `create_pool` takes no duration.
+//! an over-long title is the typed `ContractError::TitleTooLong` (#1814), and
+//! `create_pool` takes no duration.
 
 use super::*;
 use soroban_sdk::{testutils::Address as _, Address, Env, String};
@@ -51,10 +52,19 @@ fn test_create_pool_empty_title_is_typed_invalid_pool_name() {
     create_pool_with(&env, "", "A real description");
 }
 
-/// `MAX_TITLE_LENGTH` exists but `create_pool` never checks it.
+/// A title of exactly `MAX_TITLE_LENGTH` bytes is accepted (issue #1814).
 #[test]
-fn test_create_pool_title_longer_than_max_is_not_rejected() {
+fn test_create_pool_title_at_max_length_is_accepted() {
+    let env = Env::default();
+    let title = "t".repeat(MAX_TITLE_LENGTH as usize);
+    assert_eq!(create_pool_with(&env, &title, "A real description"), 1);
+}
+
+/// One byte over `MAX_TITLE_LENGTH` is rejected with `TitleTooLong` (#40).
+#[test]
+#[should_panic(expected = "Error(Contract, #40)")]
+fn test_create_pool_title_longer_than_max_is_rejected() {
     let env = Env::default();
     let title = "t".repeat(MAX_TITLE_LENGTH as usize + 1);
-    assert_eq!(create_pool_with(&env, &title, "A real description"), 1);
+    create_pool_with(&env, &title, "A real description");
 }
