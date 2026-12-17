@@ -14,7 +14,7 @@ const APPROVED_AMOUNT: i128 = 600_000;
 /// Creates a school-linked pool with `GOAL` and an application approved for
 /// `approved_amount`, so `setup_application_milestones` reaches its milestone
 /// checks against the student's approved amount.
-fn setup_approved_application(
+pub(crate) fn setup_approved_application(
     env: &Env,
     approved_amount: i128,
 ) -> (ContractClient<'_>, u32, Address, Address) {

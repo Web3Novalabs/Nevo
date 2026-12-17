@@ -14,7 +14,7 @@
 
 use soroban_sdk::{Address, Env};
 
-use crate::{extend_persistent_ttl, validation, ContractError};
+use crate::{extend_persistent_ttl, put_persistent, validation, ContractError};
 
 fn current_count_key(pool_id: u32) -> (u32, &'static str) {
     (pool_id, "d_count")
@@ -46,25 +46,19 @@ pub fn lifetime_count(env: &Env, pool_id: u32) -> u32 {
 pub fn record_donor(env: &Env, pool_id: u32, donor: &Address) {
     let donor_key = (pool_id, "donor", donor);
     if !env.storage().persistent().has(&donor_key) {
-        env.storage().persistent().set(&donor_key, &true);
+        put_persistent(env, &donor_key, &true);
         let key = current_count_key(pool_id);
         let count = env.storage().persistent().get::<_, u32>(&key).unwrap_or(0);
-        env.storage()
-            .persistent()
-            .set(&key, &validation::checked_increment(env, count));
-        extend_persistent_ttl(env, &key);
+        put_persistent(env, &key, &validation::checked_increment(env, count));
     }
     extend_persistent_ttl(env, &donor_key);
 
     let ever_key = (pool_id, "ever", donor);
     if !env.storage().persistent().has(&ever_key) {
-        env.storage().persistent().set(&ever_key, &true);
+        put_persistent(env, &ever_key, &true);
         let key = lifetime_count_key(pool_id);
         let count = env.storage().persistent().get::<_, u32>(&key).unwrap_or(0);
-        env.storage()
-            .persistent()
-            .set(&key, &validation::checked_increment(env, count));
-        extend_persistent_ttl(env, &key);
+        put_persistent(env, &key, &validation::checked_increment(env, count));
     }
     extend_persistent_ttl(env, &ever_key);
 }
@@ -83,7 +77,6 @@ pub fn remove_donor(env: &Env, pool_id: u32, donor: &Address) -> u32 {
     let updated = count
         .checked_sub(1)
         .unwrap_or_else(|| env.panic_with_error(ContractError::AmountOverflow));
-    env.storage().persistent().set(&key, &updated);
-    extend_persistent_ttl(env, &key);
+    put_persistent(env, &key, &updated);
     updated
 }

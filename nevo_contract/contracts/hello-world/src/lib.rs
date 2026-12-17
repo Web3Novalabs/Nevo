@@ -78,10 +78,13 @@ const REFUND_GRACE_PERIOD_LEDGERS: u32 = 17_280; // ~24 hours at 5s/ledger
 // their TTL is extended. Long-running pools would otherwise be archived and
 // require a manual restore before donors/students could interact again.
 //
-// - Global config (admin, creation fee, crowdfunding token, pool count) lives
-//   in *instance* storage; its TTL is extended on every write.
+// - Global config (admin, creation fee, crowdfunding token, unclaimed fees,
+//   pool count) lives in *instance* storage; its TTL is extended on every
+//   state-changing entrypoint (issue #1812).
 // - Pool, contribution, application and donor entries live in *persistent*
-//   storage; their TTL is extended on both read and write paths.
+//   storage. Every write goes through `put_persistent`, which extends the TTL
+//   in the same step; reads extend it too. See nevo_contract/README.md for the
+//   tier of every key.
 //
 // Thresholds are the minimum remaining TTL before an extension is triggered;
 // extend values are the TTL applied when extending. Both are expressed in
@@ -465,6 +468,54 @@ fn extend_persistent_ttl<K: soroban_sdk::IntoVal<Env, soroban_sdk::Val>>(env: &E
     }
 }
 
+/// Write a persistent entry and extend its TTL in one step.
+///
+/// Every persistent write in the contract goes through this helper (issue
+/// #1812), so no entry is left on the ledger's default minimum TTL. A write
+/// that skipped the extension would let a long-lived pool's data expire and
+/// make the pool unusable until someone restored the archived entry.
+fn put_persistent<K, V>(env: &Env, key: &K, value: &V)
+where
+    K: soroban_sdk::IntoVal<Env, soroban_sdk::Val>,
+    V: soroban_sdk::IntoVal<Env, soroban_sdk::Val>,
+{
+    let storage = env.storage().persistent();
+    storage.set(key, value);
+    storage.extend_ttl(key, PERSISTENT_TTL_THRESHOLD, PERSISTENT_TTL_EXTEND);
+}
+
+/// Read a config value that now lives in instance storage (issue #1812).
+///
+/// Before #1812 `UNCLAIMED_FEES` and the crowdfunding token were written to
+/// persistent storage. If the instance entry is absent, fall back to that
+/// legacy persistent entry so a contract upgraded in place keeps working until
+/// the next write moves the value (see [`put_instance_migrating`]).
+fn get_instance_or_legacy<K, V>(env: &Env, key: &K) -> Option<V>
+where
+    K: soroban_sdk::IntoVal<Env, soroban_sdk::Val>,
+    V: soroban_sdk::TryFromVal<Env, soroban_sdk::Val>,
+{
+    env.storage()
+        .instance()
+        .get::<K, V>(key)
+        .or_else(|| env.storage().persistent().get::<K, V>(key))
+}
+
+/// Write a config value to instance storage and drop any legacy persistent
+/// copy, completing the one-time migration of that key (issue #1812). Also
+/// extends the instance TTL, as every instance write must.
+fn put_instance_migrating<K, V>(env: &Env, key: &K, value: &V)
+where
+    K: soroban_sdk::IntoVal<Env, soroban_sdk::Val>,
+    V: soroban_sdk::IntoVal<Env, soroban_sdk::Val>,
+{
+    env.storage().instance().set(key, value);
+    if env.storage().persistent().has(key) {
+        env.storage().persistent().remove(key);
+    }
+    extend_instance_ttl(env);
+}
+
 /// Convention for pool-scoped getters (#1750): a nonexistent pool always fails
 /// with `ContractError::PoolNotFound`. Empty values mean the pool exists.
 fn require_pool_exists(env: &Env, pool_id: u32) {
@@ -568,7 +619,7 @@ impl Contract {
         admin.require_auth();
 
         let school_key = (Symbol::new(&env, SCHOOL_REG_PREFIX), school_addr.clone());
-        env.storage().persistent().set(&school_key, &metadata_hash);
+        put_persistent(&env, &school_key, &metadata_hash);
 
         env.events()
             .publish((SCHOOL_REGISTERED, school_addr), metadata_hash);
@@ -619,9 +670,7 @@ impl Contract {
         pool_count = pool_id;
 
         let metadata_key = (Symbol::new(&env, "metadata"), pool_id);
-        env.storage()
-            .persistent()
-            .set(&metadata_key, &(title.clone(), description.clone()));
+        put_persistent(&env, &metadata_key, &(title.clone(), description.clone()));
 
         let pool = Pool {
             sponsor: creator.clone(),
@@ -633,8 +682,7 @@ impl Contract {
             last_donation_at: 0u64,
         };
 
-        env.storage().persistent().set(&pool_id, &pool);
-        extend_persistent_ttl(&env, &pool_id);
+        put_persistent(&env, &pool_id, &pool);
 
         env.storage().instance().set(&pool_count_key, &pool_count);
         extend_instance_ttl(&env);
@@ -678,8 +726,7 @@ impl Contract {
             application_deadline,
         );
         let pool_school_key = (Symbol::new(&env, POOL_SCHOOL_PREFIX), pool_id);
-        env.storage().persistent().set(&pool_school_key, &school);
-        extend_persistent_ttl(&env, &pool_school_key);
+        put_persistent(&env, &pool_school_key, &school);
         pool_id
     }
 
@@ -758,16 +805,10 @@ impl Contract {
         }
 
         let metadata_key = (Symbol::new(&env, SAVED_METADATA_PREFIX), pool_id);
-        env.storage()
-            .persistent()
-            .set(&metadata_key, &(description, url, image_hash));
-        extend_persistent_ttl(&env, &metadata_key);
+        put_persistent(&env, &metadata_key, &(description, url, image_hash));
 
         let signers_key = (Symbol::new(&env, "pool_signers"), pool_id);
-        env.storage()
-            .persistent()
-            .set(&signers_key, &(required_signatures, signers));
-        extend_persistent_ttl(&env, &signers_key);
+        put_persistent(&env, &signers_key, &(required_signatures, signers));
     }
 
     /// Return the multi-signature threshold and signer list saved for a pool.
@@ -782,6 +823,7 @@ impl Contract {
 
     /// Configure the token accepted by token-backed donations for a pool.
     pub fn set_pool_token(env: Env, pool_id: u32, token_address: Address) {
+        extend_instance_ttl(&env);
         let pool: Pool = env
             .storage()
             .persistent()
@@ -790,8 +832,7 @@ impl Contract {
 
         pool.sponsor.require_auth();
         let token_key = (Symbol::new(&env, POOL_TOKEN_PREFIX), pool_id);
-        env.storage().persistent().set(&token_key, &token_address);
-        extend_persistent_ttl(&env, &token_key);
+        put_persistent(&env, &token_key, &token_address);
     }
 
     /// Get the token address configured for a pool via [`Contract::set_pool_token`].
@@ -858,10 +899,7 @@ impl Contract {
     /// fees have accrued yet.
     pub fn get_unclaimed_fees(env: Env) -> i128 {
         let unclaimed_fees_key = Symbol::new(&env, UNCLAIMED_FEES);
-        env.storage()
-            .persistent()
-            .get::<_, i128>(&unclaimed_fees_key)
-            .unwrap_or(0)
+        get_instance_or_legacy::<_, i128>(&env, &unclaimed_fees_key).unwrap_or(0)
     }
 
     /// Get the pending emergency withdrawal request for a pool, if any.
@@ -908,6 +946,7 @@ impl Contract {
     ///
     /// **Note:** This function does **not** require donor authentication (`donor.require_auth()`) and only updates internal accounting. It does not perform a token transfer. Use `donate_with_token()` for token-backed donations that include donor auth.
     pub fn donate(env: Env, pool_id: u32, donor: Address, amount: i128) {
+        extend_instance_ttl(&env);
         let pool: Pool = env
             .storage()
             .persistent()
@@ -941,8 +980,7 @@ impl Contract {
             last_donation_at: env.ledger().timestamp(),
             ..pool
         };
-        env.storage().persistent().set(&pool_id, &updated_pool);
-        extend_persistent_ttl(&env, &pool_id);
+        put_persistent(&env, &pool_id, &updated_pool);
 
         // Emit donation event
         env.events().publish(
@@ -955,10 +993,7 @@ impl Contract {
         // Track individual donor's total contribution
         let contrib_key = (pool_id, "contribution", &donor);
         let current_contrib: i128 = env.storage().persistent().get(&contrib_key).unwrap_or(0);
-        env.storage()
-            .persistent()
-            .set(&contrib_key, &validation::checked_add_amount(&env, current_contrib, amount));
-        extend_persistent_ttl(&env, &contrib_key);
+        put_persistent(&env, &contrib_key, &validation::checked_add_amount(&env, current_contrib, amount));
     }
 
     /// Get pool information as a tuple (id, creator, goal, collected, is_closed).
@@ -1067,6 +1102,7 @@ impl Contract {
 
     /// Close a donation pool.
     pub fn close_pool(env: Env, pool_id: u32) {
+        extend_instance_ttl(&env);
         let pool: Pool = env
             .storage()
             .persistent()
@@ -1097,8 +1133,7 @@ impl Contract {
             ..pool
         };
 
-        env.storage().persistent().set(&pool_id, &updated_pool);
-        extend_persistent_ttl(&env, &pool_id);
+        put_persistent(&env, &pool_id, &updated_pool);
 
         // Emit pool closed event
         env.events().publish(
@@ -1206,6 +1241,7 @@ impl Contract {
     /// - `ContractError::DuplicateApplication` if the student has already applied to this pool
     /// - `ContractError::CampaignExpired` if the application deadline has passed
     pub fn apply_to_pool(env: Env, pool_id: u32, student: Address, application_data: String) {
+        extend_instance_ttl(&env);
         student.require_auth();
         validation::validate_application_data(&env, &application_data);
 
@@ -1245,7 +1281,7 @@ impl Contract {
         app_count = validation::checked_increment(&env, app_count);
 
         let app_key = (Symbol::new(&env, APPLICATION_PREFIX), pool_id, app_count);
-        env.storage().persistent().set(
+        put_persistent(&env, 
             &app_key,
             &(app_count, student.clone(), application_data.clone()),
         );
@@ -1256,7 +1292,7 @@ impl Contract {
             pool_id,
             student.clone(),
         );
-        env.storage().persistent().set(
+        put_persistent(&env, 
             &application_key,
             &Application {
                 pool_id,
@@ -1269,10 +1305,8 @@ impl Contract {
         );
         extend_persistent_ttl(&env, &application_key);
 
-        env.storage().persistent().set(&applicant_key, &true);
-        extend_persistent_ttl(&env, &applicant_key);
-        env.storage().persistent().set(&count_key, &app_count);
-        extend_persistent_ttl(&env, &count_key);
+        put_persistent(&env, &applicant_key, &true);
+        put_persistent(&env, &count_key, &app_count);
 
         // Emit application/contribution event with privacy flag (default: false for public)
         env.events().publish(
@@ -1305,6 +1339,7 @@ impl Contract {
         student: Address,
         approved: bool,
     ) {
+        extend_instance_ttl(&env);
         school.require_auth();
 
         let pool: Pool = env
@@ -1411,6 +1446,7 @@ impl Contract {
         student: Address,
         milestones: Vec<Milestone>,
     ) {
+        extend_instance_ttl(&env);
         let _pool: Pool = env
             .storage()
             .persistent()
@@ -1422,7 +1458,7 @@ impl Contract {
         // define their own disbursement schedule.
         let linked_school = Self::get_pool_school(env.clone(), pool_id);
         let admin_key = Symbol::new(&env, ADMIN_KEY);
-        let admin: Option<Address> = env.storage().persistent().get::<_, Address>(&admin_key);
+        let admin: Option<Address> = env.storage().instance().get::<_, Address>(&admin_key);
         let is_admin = admin.map(|a| a == student).unwrap_or(false);
         if is_admin {
             // Admin path: the admin address must authorize the call.
@@ -1479,20 +1515,15 @@ impl Contract {
             pool_id,
             student.clone(),
         );
-        env.storage().persistent().set(&milestones_key, &milestones);
-        extend_persistent_ttl(&env, &milestones_key);
+        put_persistent(&env, &milestones_key, &milestones);
 
         // Reset release tracking for the new schedule.
         let mut flags = Vec::new(&env);
         for _ in 0..milestones.len() {
             flags.push_back(false);
         }
-        env.storage()
-            .persistent()
-            .set(&released_flags_key(&env, pool_id, &student), &flags);
-        env.storage()
-            .persistent()
-            .set(&released_total_key(&env, pool_id, &student), &0i128);
+        put_persistent(&env, &released_flags_key(&env, pool_id, &student), &flags);
+        put_persistent(&env, &released_total_key(&env, pool_id, &student), &0i128);
 
         // Issue #954: emit milestones-set event
         env.events().publish(
@@ -1515,6 +1546,7 @@ impl Contract {
     /// - `"Milestone index out of bounds"` if `index` is not a valid milestone
     /// - `"Milestone already released"` if the milestone was already released
     pub fn release_milestone(env: Env, pool_id: u32, school: Address, student: Address, index: u32) {
+        extend_instance_ttl(&env);
         school.require_auth();
 
         let _pool: Pool = env
@@ -1527,7 +1559,7 @@ impl Contract {
         let admin_key = Symbol::new(&env, ADMIN_KEY);
         let is_admin = env
             .storage()
-            .persistent()
+            .instance()
             .get::<_, Address>(&admin_key)
             .map(|a| a == school)
             .unwrap_or(false);
@@ -1568,17 +1600,13 @@ impl Contract {
             panic!("Milestone already released");
         }
         flags.set(index, true);
-        env.storage()
-            .persistent()
-            .set(&released_flags_key(&env, pool_id, &student), &flags);
+        put_persistent(&env, &released_flags_key(&env, pool_id, &student), &flags);
 
         let amount = milestones.get(index).unwrap().amount;
         let new_total = released_total(&env, pool_id, &student)
             .checked_add(amount)
             .unwrap_or_else(|| env.panic_with_error(ContractError::AmountOverflow));
-        env.storage()
-            .persistent()
-            .set(&released_total_key(&env, pool_id, &student), &new_total);
+        put_persistent(&env, &released_total_key(&env, pool_id, &student), &new_total);
 
         env.events().publish(
             (MILESTONE_RELEASED, pool_id),
@@ -1597,6 +1625,7 @@ impl Contract {
         student: Address,
         indexes: Vec<u32>,
     ) {
+        extend_instance_ttl(&env);
         for i in 0..indexes.len() {
             Self::release_milestone(
                 env.clone(),
@@ -1646,6 +1675,7 @@ impl Contract {
         student: Address,
         status: ApplicationStatus,
     ) {
+        extend_instance_ttl(&env);
         caller.require_auth();
         let linked_school = Self::get_pool_school(env.clone(), pool_id);
         let admin_key = Symbol::new(&env, ADMIN_KEY);
@@ -1688,9 +1718,7 @@ impl Contract {
         }
 
         application.status = status;
-        env.storage()
-            .persistent()
-            .set(&application_key, &application);
+        put_persistent(&env, &application_key, &application);
         extend_persistent_ttl(env, &application_key);
     }
 
@@ -1850,8 +1878,7 @@ impl Contract {
         token_client.transfer(&env.current_contract_address(), &pool.sponsor, &surplus);
 
         pool.collected -= surplus;
-        env.storage().persistent().set(&pool_id, &pool);
-        extend_persistent_ttl(&env, &pool_id);
+        put_persistent(&env, &pool_id, &pool);
     }
 
     /// Claim funds: allows an approved student to receive a partial or full
@@ -1883,6 +1910,7 @@ impl Contract {
         claim_amount: i128,
         token_address: Address,
     ) {
+        extend_instance_ttl(&env);
         student.require_auth();
 
         if claim_amount <= 0 {
@@ -1960,18 +1988,19 @@ impl Contract {
 
         let fee = claim_amount / 100;
         let net_transfer = claim_amount - fee;
-        let storage = env.storage().persistent();
         let unclaimed_fees_key = Symbol::new(&env, UNCLAIMED_FEES);
-        let current_fees: i128 = storage.get(&unclaimed_fees_key).unwrap_or(0);
+        let current_fees: i128 =
+            get_instance_or_legacy::<_, i128>(&env, &unclaimed_fees_key).unwrap_or(0);
 
         application.amount_claimed = student_total;
-        storage.set(&app_key, &application);
-        extend_persistent_ttl(&env, &app_key);
+        put_persistent(&env, &app_key, &application);
         let pool_claimed_key = (Symbol::new(&env, POOL_CLAIMED_PREFIX), pool_id);
-        storage.set(&pool_claimed_key, &pool_total);
-        extend_persistent_ttl(&env, &pool_claimed_key);
-        storage.set(&unclaimed_fees_key, &validation::checked_add_amount(&env, current_fees, fee));
-        extend_persistent_ttl(&env, &unclaimed_fees_key);
+        put_persistent(&env, &pool_claimed_key, &pool_total);
+        put_instance_migrating(
+            &env,
+            &unclaimed_fees_key,
+            &validation::checked_add_amount(&env, current_fees, fee),
+        );
 
         let token_client = token::Client::new(&env, &token_address);
         token_client.transfer(&env.current_contract_address(), &student, &net_transfer);
@@ -2012,11 +2041,7 @@ impl Contract {
 
         // Get accumulated unclaimed fees
         let unclaimed_fees_key = Symbol::new(&env, UNCLAIMED_FEES);
-        let fees: i128 = env
-            .storage()
-            .persistent()
-            .get::<_, i128>(&unclaimed_fees_key)
-            .unwrap_or(0);
+        let fees: i128 = get_instance_or_legacy::<_, i128>(&env, &unclaimed_fees_key).unwrap_or(0);
 
         if fees == 0 {
             env.panic_with_error(ContractError::NoUnclaimedFees);
@@ -2027,8 +2052,7 @@ impl Contract {
         token_client.transfer(&env.current_contract_address(), &admin, &fees);
 
         // Reset unclaimed fees to 0
-        env.storage().persistent().set(&unclaimed_fees_key, &0i128);
-        extend_persistent_ttl(&env, &unclaimed_fees_key);
+        put_instance_migrating(&env, &unclaimed_fees_key, &0i128);
 
         // Issue #954: emit fees-claimed event
         env.events().publish((FEES_CLAIMED, admin.clone()), (fees,));
@@ -2104,6 +2128,7 @@ impl Contract {
     /// - `ContractError::InvalidRefundDeadline` if the deadline precedes the
     ///   pool's funding deadline
     pub fn set_pool_deadline(env: Env, pool_id: u32, deadline: u32) {
+        extend_instance_ttl(&env);
         let _pool: Pool = env
             .storage()
             .persistent()
@@ -2129,8 +2154,7 @@ impl Contract {
         }
 
         let deadline_key = (Symbol::new(&env, POOL_DEADLINE_PREFIX), pool_id);
-        env.storage().persistent().set(&deadline_key, &deadline);
-        extend_persistent_ttl(&env, &deadline_key);
+        put_persistent(&env, &deadline_key, &deadline);
 
         // Issue #954: emit deadline-set event
         env.events()
@@ -2201,6 +2225,7 @@ impl Contract {
     /// - `ContractError::PoolNotExpired` if the deadline has not passed (or grace not elapsed)
     /// - `ContractError::NoContributionToRefund` if the donor has no recorded contribution
     pub fn refund_donation(env: Env, pool_id: u32, donor: Address, token_address: Address) {
+        extend_instance_ttl(&env);
         donor.require_auth();
 
         let mut pool: Pool = env
@@ -2259,8 +2284,7 @@ impl Contract {
         }
 
         // Clear the contribution record before transferring (re-entrancy guard)
-        env.storage().persistent().set(&contrib_key, &0i128);
-        extend_persistent_ttl(&env, &contrib_key);
+        put_persistent(&env, &contrib_key, &0i128);
 
         // A full refund leaves the donor with nothing in the pool: drop the
         // donor flag and decrement the count (issue #1809).
@@ -2268,8 +2292,7 @@ impl Contract {
 
         // Reduce pool collected amount
         pool.collected = pool.collected.saturating_sub(contribution);
-        env.storage().persistent().set(&pool_id, &pool);
-        extend_persistent_ttl(&env, &pool_id);
+        put_persistent(&env, &pool_id, &pool);
 
         let token_client = token::Client::new(&env, &token_address);
         token_client.transfer(&env.current_contract_address(), &donor, &contribution);
@@ -2299,6 +2322,7 @@ impl Contract {
         token_address: Address,
         amount: i128,
     ) {
+        extend_instance_ttl(&env);
         donor.require_auth();
 
         let pool: Pool = env
@@ -2340,7 +2364,7 @@ impl Contract {
             last_donation_at: env.ledger().timestamp(),
             ..pool
         };
-        env.storage().persistent().set(&pool_id, &updated_pool);
+        put_persistent(&env, &pool_id, &updated_pool);
 
         // Emit contribution event with privacy flag (true = private donation)
         env.events().publish(
@@ -2353,9 +2377,7 @@ impl Contract {
         // Track individual donor's total contribution
         let contrib_key = (pool_id, "contribution", &donor);
         let current_contrib: i128 = env.storage().persistent().get(&contrib_key).unwrap_or(0);
-        env.storage()
-            .persistent()
-            .set(&contrib_key, &validation::checked_add_amount(&env, current_contrib, amount));
+        put_persistent(&env, &contrib_key, &validation::checked_add_amount(&env, current_contrib, amount));
     }
 
     /// Request an emergency withdrawal for a pool.
@@ -2378,6 +2400,7 @@ impl Contract {
         token_address: Address,
         amount: i128,
     ) {
+        extend_instance_ttl(&env);
         admin.require_auth();
 
         let admin_key = Symbol::new(&env, ADMIN_KEY);
@@ -2418,7 +2441,7 @@ impl Contract {
             request_timestamp: env.ledger().timestamp(),
             requested_by: admin,
         };
-        env.storage().persistent().set(&withdrawal_key, &request);
+        put_persistent(&env, &withdrawal_key, &request);
         env.events().publish(
             (EMERGENCY_WITHDRAWAL_REQUESTED, pool_id),
             (
@@ -2440,6 +2463,7 @@ impl Contract {
     /// - `ContractError::EmergencyWithdrawalNotRequested` if no request exists for `pool_id`
     /// - `ContractError::GracePeriodNotElapsed` if fewer than `GRACE_PERIOD_SECS` have passed
     pub fn execute_emergency_withdraw(env: Env, pool_id: u32) {
+        extend_instance_ttl(&env);
         let withdrawal_key = (Symbol::new(&env, EMERGENCY_WITHDRAWAL_PREFIX), pool_id);
         let request: EmergencyWithdrawalRequest = env
             .storage()
@@ -2473,6 +2497,7 @@ impl Contract {
 
     // Mock function to set pool state for testing
     pub fn set_pool_state(env: Env, pool_id: u32, state: PoolState) {
+        extend_instance_ttl(&env);
         let mut pool: Pool = env
             .storage()
             .persistent()
@@ -2481,7 +2506,7 @@ impl Contract {
 
         let old_state = pool.state.clone();
         pool.state = state.clone();
-        env.storage().persistent().set(&pool_id, &pool);
+        put_persistent(&env, &pool_id, &pool);
 
         // Issue #954: emit pool-state-set event
         env.events()
@@ -2525,14 +2550,13 @@ impl Contract {
 
             // Accumulate unclaimed fees
             let unclaimed_key = Symbol::new(&env, UNCLAIMED_FEES);
-            let current_unclaimed: i128 = env
-                .storage()
-                .persistent()
-                .get::<_, i128>(&unclaimed_key)
-                .unwrap_or(0);
-            env.storage()
-                .persistent()
-                .set(&unclaimed_key, &validation::checked_add_amount(&env, current_unclaimed, fee));
+            let current_unclaimed: i128 =
+                get_instance_or_legacy::<_, i128>(&env, &unclaimed_key).unwrap_or(0);
+            put_instance_migrating(
+                &env,
+                &unclaimed_key,
+                &validation::checked_add_amount(&env, current_unclaimed, fee),
+            );
 
             // Emit fee payment event
             env.events().publish((FEE_PAID,), (creator.clone(), fee));
@@ -2580,9 +2604,7 @@ impl Contract {
             return token;
         }
         let global_key = Symbol::new(env, CROWDFUNDING_TOKEN_KEY);
-        env.storage()
-            .persistent()
-            .get::<_, Address>(&global_key)
+        get_instance_or_legacy::<_, Address>(env, &global_key)
             .unwrap_or_else(|| env.panic_with_error(ContractError::CrowdfundingTokenNotSet))
     }
 
@@ -2613,7 +2635,7 @@ impl Contract {
         }
 
         let token_key = Symbol::new(&env, CROWDFUNDING_TOKEN_KEY);
-        env.storage().persistent().set(&token_key, &token);
+        put_instance_migrating(&env, &token_key, &token);
 
         // Emit event
         env.events().publish((CROWDFUNDING_TOKEN_SET,), token);
@@ -2635,10 +2657,7 @@ impl Contract {
     /// deliberate.
     pub fn get_crowdfunding_token(env: Env) -> Address {
         let token_key = Symbol::new(&env, CROWDFUNDING_TOKEN_KEY);
-        env.storage()
-            .persistent()
-            .get::<_, Address>(&token_key)
-            .expect("Crowdfunding token not set")
+        get_instance_or_legacy::<_, Address>(&env, &token_key).expect("Crowdfunding token not set")
     }
 
     /// Return the number of ledgers a donor must wait after a pool's deadline
@@ -2710,7 +2729,7 @@ impl Contract {
         let admin_key = Symbol::new(&env, ADMIN_KEY);
         let stored_admin: Address = env
             .storage()
-            .persistent()
+            .instance()
             .get::<_, Address>(&admin_key)
             .unwrap_or_else(|| env.panic_with_error(ContractError::AdminNotSet));
         if stored_admin != admin {
@@ -2762,6 +2781,8 @@ mod test_issue_1332_claim_protocol_fees;
 mod test_issue_1333_creation_fee_config;
 #[cfg(test)]
 mod test_issue_1814_input_bounds;
+#[cfg(test)]
+mod test_issue_1812_ttl_and_storage_tiers;
 #[cfg(test)]
 mod test_issue_1334_get_pool_metadata;
 #[cfg(test)]
