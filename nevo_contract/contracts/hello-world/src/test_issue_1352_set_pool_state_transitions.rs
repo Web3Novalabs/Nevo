@@ -63,7 +63,7 @@ fn new_pool(env: &Env, s: &Setup<'_>) -> u32 {
         &s.sponsor,
         &String::from_str(env, "State Pool"),
         &String::from_str(env, "set_pool_state transition matrix"),
-        &1_000_000u128,
+        &1_000_000i128,
         &s.school,
         &200_000u64,
     )
@@ -172,7 +172,7 @@ fn test_close_pool_only_allowed_from_disbursed_or_cancelled() {
             }
             _ => assert_eq!(
                 result,
-                Err(Ok(ContractError::PoolNotDisbursedOrRefunded)),
+                Err(Ok(test_support::contract_err(ContractError::PoolNotDisbursedOrRefunded))),
                 "close from {:?} must be rejected",
                 state
             ),
@@ -193,7 +193,7 @@ fn test_closed_pool_cannot_be_closed_again_after_state_reset() {
     s.client.set_pool_state(&pool_id, &PoolState::Cancelled);
     assert_eq!(
         s.client.try_close_pool(&pool_id),
-        Err(Ok(ContractError::PoolAlreadyClosed))
+        Err(Ok(test_support::contract_err(ContractError::PoolAlreadyClosed)))
     );
 }
 
@@ -261,14 +261,14 @@ fn test_donations_blocked_in_every_non_active_state() {
     for state in ALL_STATES.iter() {
         let pool_id = new_pool(&env, &s);
         s.client.set_pool_state(&pool_id, state);
-        let result = s.client.try_donate(&pool_id, &donor, &100u128);
+        let result = s.client.try_donate(&pool_id, &donor, &100i128);
         if *state == PoolState::Active {
             assert!(result.is_ok());
             assert_eq!(s.client.get_total_raised(&pool_id), 100);
         } else {
             assert_eq!(
                 result,
-                Err(Ok(ContractError::InvalidPoolState)),
+                Err(Ok(test_support::contract_err(ContractError::InvalidPoolState))),
                 "donation in {:?} must be rejected",
                 state
             );
@@ -286,10 +286,10 @@ fn test_resuming_to_active_reenables_donations() {
     let donor = Address::generate(&env);
 
     s.client.set_pool_state(&pool_id, &PoolState::Paused);
-    assert!(s.client.try_donate(&pool_id, &donor, &100u128).is_err());
+    assert!(s.client.try_donate(&pool_id, &donor, &100i128).is_err());
 
     s.client.set_pool_state(&pool_id, &PoolState::Active);
-    s.client.donate(&pool_id, &donor, &100u128);
+    s.client.donate(&pool_id, &donor, &100i128);
     assert_eq!(s.client.get_total_raised(&pool_id), 100);
 }
 
@@ -309,7 +309,7 @@ fn test_applications_blocked_in_every_non_active_state() {
         if *state == PoolState::Active {
             assert!(result.is_ok());
         } else {
-            assert_eq!(result, Err(Ok(ContractError::InvalidPoolState)));
+            assert_eq!(result, Err(Ok(test_support::contract_err(ContractError::InvalidPoolState))));
         }
     }
 }
@@ -328,13 +328,13 @@ fn test_claims_follow_pool_state() {
     for state in ALL_STATES.iter() {
         let pool_id = new_pool(&env, &s);
         s.client
-            .donate(&pool_id, &Address::generate(&env), &1_000u128);
+            .donate(&pool_id, &Address::generate(&env), &1_000i128);
         let student = Address::generate(&env);
         s.client.set_application_status(
             &s.admin,
             &pool_id,
             &student,
-            &String::from_str(&env, "Approved"),
+            &ApplicationStatus::Approved,
         );
 
         s.client.set_pool_state(&pool_id, state);
@@ -346,9 +346,9 @@ fn test_claims_follow_pool_state() {
                 assert!(result.is_ok(), "claim in {:?} must succeed", state)
             }
             PoolState::Cancelled | PoolState::Disbursed => {
-                assert_eq!(result, Err(Ok(ContractError::InvalidPoolState)))
+                assert_eq!(result, Err(Ok(test_support::contract_err(ContractError::InvalidPoolState))))
             }
-            PoolState::Closed => assert_eq!(result, Err(Ok(ContractError::PoolIsClosed))),
+            PoolState::Closed => assert_eq!(result, Err(Ok(test_support::contract_err(ContractError::PoolIsClosed)))),
         }
     }
 }
@@ -365,18 +365,18 @@ fn test_application_status_transition_matrix() {
         for to in ALL_APP_STATUSES.iter() {
             let pool_id = new_pool(&env, &s);
             let student = Address::generate(&env);
-            s.client.set_application_status(
-                &s.admin,
-                &pool_id,
-                &student,
-                &String::from_str(&env, from),
-            );
+            s.client
+                .apply_to_pool(&pool_id, &student, &String::from_str(&env, "application"));
+            for step in path_to(from) {
+                s.client
+                    .set_application_status(&s.admin, &pool_id, &student, &step);
+            }
 
             let result = s.client.try_set_application_status(
                 &s.admin,
                 &pool_id,
                 &student,
-                &String::from_str(&env, to),
+                &status_of(to),
             );
 
             let allowed = matches!(
@@ -418,13 +418,13 @@ fn test_rejected_student_can_be_reapproved_but_not_revoked() {
         &s.admin,
         &pool_id,
         &student,
-        &String::from_str(&env, "Rejected"),
+        &ApplicationStatus::Rejected,
     );
     s.client.set_application_status(
         &s.admin,
         &pool_id,
         &student,
-        &String::from_str(&env, "Approved"),
+        &ApplicationStatus::Approved,
     );
     assert!(s
         .client
@@ -432,7 +432,7 @@ fn test_rejected_student_can_be_reapproved_but_not_revoked() {
             &s.admin,
             &pool_id,
             &student,
-            &String::from_str(&env, "Revoked"),
+            &ApplicationStatus::Revoked,
         )
         .is_ok());
 }
@@ -446,15 +446,23 @@ fn test_refund_window_reachable_without_explicit_pool_deadline() {
     let s = setup(&env);
     let pool_id = new_pool(&env, &s);
 
+    let token = test_support::create_token(&env, 100i128, &s.sponsor);
+    s.client.set_pool_token(&pool_id, &token);
+
     // Before the funding deadline the pool is not refundable.
     assert_eq!(
-        s.client.try_refund(&pool_id, &s.sponsor),
-        Err(Ok(ContractError::PoolNotExpired))
+        s.client.try_refund_donation(&pool_id, &s.sponsor, &token),
+        Err(Ok(test_support::contract_err(ContractError::PoolNotExpired)))
     );
 
-    // Advance past the funding deadline plus grace period.
-    env.ledger().set_timestamp(200_000u64 + 86_400u64 + 1);
-    assert!(s.client.try_refund(&pool_id, &s.sponsor).is_ok());
+    // Advance past the funding deadline plus grace period. The window is now
+    // reachable: the call gets as far as the contribution lookup (the sponsor
+    // never donated) instead of failing with PoolNotExpired.
+    test_support::advance_ledger(&env, 100_000);
+    assert_eq!(
+        s.client.try_refund_donation(&pool_id, &s.sponsor, &token),
+        Err(Ok(test_support::contract_err(ContractError::NoContributionToRefund)))
+    );
 }
 
 // (5) Emergency withdrawal requests are only accepted while Active.
@@ -475,7 +483,28 @@ fn test_emergency_requests_blocked_outside_active() {
         if *state == PoolState::Active {
             assert!(result.is_ok());
         } else {
-            assert_eq!(result, Err(Ok(ContractError::InvalidPoolState)));
+            assert_eq!(result, Err(Ok(test_support::contract_err(ContractError::InvalidPoolState))));
         }
+    }
+}
+
+fn status_of(name: &str) -> ApplicationStatus {
+    match name {
+        "Pending" => ApplicationStatus::Pending,
+        "Approved" => ApplicationStatus::Approved,
+        "Rejected" => ApplicationStatus::Rejected,
+        "Revoked" => ApplicationStatus::Revoked,
+        other => panic!("unknown status {other}"),
+    }
+}
+
+/// Legal transitions that take a freshly applied (Pending) student to `name`.
+fn path_to(name: &str) -> std::vec::Vec<ApplicationStatus> {
+    match name {
+        "Pending" => std::vec![],
+        "Approved" => std::vec![ApplicationStatus::Approved],
+        "Rejected" => std::vec![ApplicationStatus::Rejected],
+        "Revoked" => std::vec![ApplicationStatus::Approved, ApplicationStatus::Revoked],
+        other => panic!("unknown status {other}"),
     }
 }

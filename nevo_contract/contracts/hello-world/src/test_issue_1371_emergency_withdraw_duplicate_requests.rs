@@ -52,7 +52,7 @@ fn create_pool(env: &Env, client: &ContractClient<'_>) -> u32 {
         &Address::generate(env),
         &String::from_str(env, "Emergency Pool"),
         &String::from_str(env, "Duplicate request handling"),
-        &1_000_000u128,
+        &1_000_000i128,
         &1_000_000u64,
     )
 }

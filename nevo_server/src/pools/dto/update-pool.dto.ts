@@ -6,13 +6,17 @@ import {
   IsUrl,
   MaxLength,
 } from 'class-validator';
+import { MaxByteLength, POOL_LIMITS } from '../../common/pool-limits.js';
 
 export class UpdatePoolDto {
-  @ApiPropertyOptional({ maxLength: 1000 })
+  @ApiPropertyOptional({
+    description: `At most ${POOL_LIMITS.DESCRIPTION_MAX_BYTES} bytes (UTF-8), the same limit the contract applies when the pool is created.`,
+    maxLength: POOL_LIMITS.DESCRIPTION_MAX_BYTES,
+  })
   @IsOptional()
   @IsString()
   @IsNotEmpty()
-  @MaxLength(1000)
+  @MaxByteLength(POOL_LIMITS.DESCRIPTION_MAX_BYTES)
   description?: string;
 
   @ApiPropertyOptional({

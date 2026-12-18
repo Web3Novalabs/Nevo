@@ -17,7 +17,7 @@ fn create_campaign(env: &Env, client: &ContractClient) -> u32 {
         &creator,
         &String::from_str(env, "Donor Tracking Pool"),
         &String::from_str(env, "Validating unique donor count metrics"),
-        &10_000_000_000u128,
+        &10_000_000_000i128,
         &100_000u64,
     )
 }
@@ -48,7 +48,7 @@ fn test_first_donation_increments_donor_count_to_one() {
     let pool_id = create_campaign(&env, &client);
     let donor = Address::generate(&env);
 
-    client.donate(&pool_id, &donor, &100_000_000u128);
+    client.donate(&pool_id, &donor, &100_000_000i128);
 
     assert_eq!(
         client.get_donor_count(&pool_id),
@@ -67,17 +67,17 @@ fn test_same_donor_multiple_donations_keeps_count_at_one() {
     let pool_id = create_campaign(&env, &client);
     let donor = Address::generate(&env);
 
-    client.donate(&pool_id, &donor, &100_000_000u128);
+    client.donate(&pool_id, &donor, &100_000_000i128);
     assert_eq!(client.get_donor_count(&pool_id), 1u32);
 
-    client.donate(&pool_id, &donor, &50_000_000u128);
+    client.donate(&pool_id, &donor, &50_000_000i128);
     assert_eq!(
         client.get_donor_count(&pool_id),
         1u32,
         "Second donation from same donor must keep donor count at 1"
     );
 
-    client.donate(&pool_id, &donor, &25_000_000u128);
+    client.donate(&pool_id, &donor, &25_000_000i128);
     assert_eq!(
         client.get_donor_count(&pool_id),
         1u32,
@@ -98,17 +98,17 @@ fn test_different_donors_increment_count_correctly() {
     let donor_2 = Address::generate(&env);
     let donor_3 = Address::generate(&env);
 
-    client.donate(&pool_id, &donor_1, &100_000_000u128);
+    client.donate(&pool_id, &donor_1, &100_000_000i128);
     assert_eq!(client.get_donor_count(&pool_id), 1u32);
 
-    client.donate(&pool_id, &donor_2, &200_000_000u128);
+    client.donate(&pool_id, &donor_2, &200_000_000i128);
     assert_eq!(client.get_donor_count(&pool_id), 2u32);
 
-    client.donate(&pool_id, &donor_3, &300_000_000u128);
+    client.donate(&pool_id, &donor_3, &300_000_000i128);
     assert_eq!(client.get_donor_count(&pool_id), 3u32);
 
     // Repeat donation from donor_2 does not increment count
-    client.donate(&pool_id, &donor_2, &50_000_000u128);
+    client.donate(&pool_id, &donor_2, &50_000_000i128);
     assert_eq!(
         client.get_donor_count(&pool_id),
         3u32,
@@ -136,7 +136,7 @@ fn test_nonexistent_campaign_donor_count_try_returns_error() {
     let res = client.try_get_donor_count(&9999u32);
     assert_eq!(
         res,
-        Err(Ok(ContractError::PoolNotFound)),
+        Err(Ok(crate::test_support::contract_err(ContractError::PoolNotFound))),
         "Nonexistent campaign must return PoolNotFound error"
     );
 }

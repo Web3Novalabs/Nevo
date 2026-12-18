@@ -37,7 +37,7 @@ fn entries(env: &Env, contract_id: &Address) -> u32 {
     env.as_contract(contract_id, || env.storage().persistent().all().len())
 }
 
-fn create_pool(client: &ContractClient, env: &Env, goal: u128) -> u32 {
+fn create_pool(client: &ContractClient, env: &Env, goal: i128) -> u32 {
     client.create_pool(
         &Address::generate(env),
         &String::from_str(env, "Footprint Pool"),
@@ -54,14 +54,14 @@ fn test_repeating_an_operation_stops_growing_storage() {
     let env = Env::default();
     env.mock_all_auths();
     let (client, contract_id) = setup(&env);
-    let pool_id = create_pool(&client, &env, 1_000_000u128);
+    let pool_id = create_pool(&client, &env, 1_000_000i128);
 
     let alice = Address::generate(&env);
-    client.donate(&pool_id, &alice, &1u128);
+    client.donate(&pool_id, &alice, &1i128);
     let after_first = entries(&env, &contract_id);
 
     for _ in 0..50 {
-        client.donate(&pool_id, &alice, &1u128);
+        client.donate(&pool_id, &alice, &1i128);
     }
     let after_fifty = entries(&env, &contract_id);
 
@@ -69,7 +69,7 @@ fn test_repeating_an_operation_stops_growing_storage() {
         after_fifty, after_first,
         "fifty further donations from the same donor must not add a single entry"
     );
-    assert_eq!(client.get_contribution(&pool_id, &alice), 51u128);
+    assert_eq!(client.get_contribution(&pool_id, &alice), 51i128);
 }
 
 /// (2) A refused operation must leave no orphan record behind — the classic way
@@ -88,11 +88,11 @@ fn test_refused_operations_leave_no_storage_behind() {
         &Address::generate(&env),
         &String::from_str(&env, "Refusal Pool"),
         &String::from_str(&env, "description"),
-        &100_000u128,
+        &100_000i128,
         &school,
         &100_000u64,
     );
-    client.donate(&pool_id, &Address::generate(&env), &100_000u128);
+    client.donate(&pool_id, &Address::generate(&env), &100_000i128);
     client.set_pool_state(&pool_id, &PoolState::Active);
 
     let student = Address::generate(&env);
@@ -112,7 +112,7 @@ fn test_refused_operations_leave_no_storage_behind() {
     let after_close = entries(&env, &contract_id);
     assert!(client.try_close_pool(&pool_id).is_err());
     assert!(client
-        .try_donate(&pool_id, &Address::generate(&env), &1u128)
+        .try_donate(&pool_id, &Address::generate(&env), &1i128)
         .is_err());
     assert!(client
         .try_claim_funds(&student, &pool_id, &100_001i128, &token.address())
@@ -135,11 +135,11 @@ fn test_storage_grows_with_entities_not_with_call_volume() {
 
     // Twenty donations from one donor.
     let (client, contract_id) = setup(&env);
-    let pool_id = create_pool(&client, &env, 1_000_000u128);
+    let pool_id = create_pool(&client, &env, 1_000_000i128);
     let start = entries(&env, &contract_id);
     let alice = Address::generate(&env);
     for _ in 0..20 {
-        client.donate(&pool_id, &alice, &1u128);
+        client.donate(&pool_id, &alice, &1i128);
     }
     let one_donor_cost = entries(&env, &contract_id) - start;
 
@@ -147,10 +147,10 @@ fn test_storage_grows_with_entities_not_with_call_volume() {
     let env2 = Env::default();
     env2.mock_all_auths();
     let (client2, contract_id2) = setup(&env2);
-    let pool_id2 = create_pool(&client2, &env2, 1_000_000u128);
+    let pool_id2 = create_pool(&client2, &env2, 1_000_000i128);
     let start2 = entries(&env2, &contract_id2);
     for _ in 0..20 {
-        client2.donate(&pool_id2, &Address::generate(&env2), &1u128);
+        client2.donate(&pool_id2, &Address::generate(&env2), &1i128);
     }
     let many_donor_cost = entries(&env2, &contract_id2) - start2;
 
@@ -162,8 +162,8 @@ fn test_storage_grows_with_entities_not_with_call_volume() {
         many_donor_cost >= 20u32,
         "twenty distinct donors must each own their record, cost was {many_donor_cost}"
     );
-    assert_eq!(client.get_total_raised(&pool_id), 20u128);
-    assert_eq!(client2.get_total_raised(&pool_id2), 20u128);
+    assert_eq!(client.get_total_raised(&pool_id), 20i128);
+    assert_eq!(client2.get_total_raised(&pool_id2), 20i128);
 }
 
 /// (1) A structure at the size limit of the flow is accepted and read back
@@ -179,7 +179,7 @@ fn test_a_large_milestone_list_round_trips_whole() {
     client.register_school(&school, &BytesN::from_array(&env, &[6u8; 32]));
 
     // 200 milestones of 500 each add up to a 100_000 goal exactly.
-    let goal = 100_000u128;
+    let goal = 100_000i128;
     let pool_id = client.create_pool_for_school(
         &Address::generate(&env),
         &String::from_str(&env, "Large Structure Pool"),
@@ -194,7 +194,7 @@ fn test_a_large_milestone_list_round_trips_whole() {
 
     let mut milestones = Vec::new(&env);
     for _ in 0..200 {
-        milestones.push_back(Milestone { amount: 500u128 });
+        milestones.push_back(Milestone { amount: 500i128 });
     }
     let before = entries(&env, &contract_id);
     client.setup_application_milestones(&pool_id, &student, &milestones);
@@ -205,9 +205,9 @@ fn test_a_large_milestone_list_round_trips_whole() {
         200u32,
         "every milestone must survive the round trip"
     );
-    let mut sum = 0u128;
+    let mut sum = 0i128;
     for m in stored.iter() {
-        assert_eq!(m.amount, 500u128);
+        assert_eq!(m.amount, 500i128);
         sum += m.amount;
     }
     assert_eq!(sum, goal);
@@ -225,18 +225,18 @@ fn test_per_donor_records_stay_exact_at_scale() {
     let env = Env::default();
     env.mock_all_auths();
     let (client, _contract_id) = setup(&env);
-    let pool_id = create_pool(&client, &env, 1_000_000u128);
+    let pool_id = create_pool(&client, &env, 1_000_000i128);
 
     let mut donors = Vec::new(&env);
     let mut amounts = Vec::new(&env);
-    for i in 1..=50u128 {
+    for i in 1..=50i128 {
         let donor = Address::generate(&env);
-        client.donate(&pool_id, &donor, &(i * 7u128));
+        client.donate(&pool_id, &donor, &(i * 7i128));
         donors.push_back(donor);
-        amounts.push_back(i * 7u128);
+        amounts.push_back(i * 7i128);
     }
 
-    let mut expected = 0u128;
+    let mut expected = 0i128;
     for i in 0..donors.len() {
         let donor = donors.get(i).unwrap();
         let amount = amounts.get(i).unwrap();
@@ -262,7 +262,7 @@ fn test_pool_storage_is_proportional_to_pools_created() {
     let start = entries(&env, &contract_id);
     let mut ids = Vec::new(&env);
     for _ in 0..30 {
-        ids.push_back(create_pool(&client, &env, 1_000u128));
+        ids.push_back(create_pool(&client, &env, 1_000i128));
     }
     let cost = entries(&env, &contract_id) - start;
 

@@ -40,7 +40,7 @@ fn setup_with_accrued_fees(env: &Env, fee: i128) -> (Address, ContractClient<'_>
         &creator,
         &String::from_str(env, "Fee Pool"),
         &String::from_str(env, "Accrues protocol fees"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &200_000u64,
         &fee_token,
     );

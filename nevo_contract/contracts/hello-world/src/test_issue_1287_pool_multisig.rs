@@ -9,7 +9,7 @@ fn create_pool(env: &Env, client: &ContractClient) -> (u32, Address) {
         &sponsor,
         &String::from_str(env, "Multisig Pool"),
         &String::from_str(env, "Pool description"),
-        &1_000_000u128,
+        &1_000_000i128,
         &200_000u64,
     );
     (pool_id, sponsor)

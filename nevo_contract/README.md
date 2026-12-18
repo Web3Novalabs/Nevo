@@ -133,142 +133,107 @@ pub struct Milestone {
 }
 ```
 
-### Storage Key Namespacing
+### Storage Key Namespacing and Tiers
 
-The contract uses a hierarchical key system to organize persistent storage:
+Every key the contract writes, with the storage tier it lives in. **Instance**
+entries share one TTL with the contract instance; **persistent** entries each
+have their own TTL.
 
-| Key Prefix | Purpose | Example |
-|-----------|---------|---------|
-| `pool_count` | Total number of pools created | Counter for generating pool IDs |
-| `p` | Legacy pool data (replaced by direct ID indexing) | Compatibility layer |
-| `metadata` | Pool title and description | `("metadata", pool_id)` |
-| `pool_school` | School linked to a pool | `("pool_school", pool_id)` |
-| `a_count_*` | Application count for a pool | `("a_count_", pool_id)` |
-| `a_*` | Individual applications | `("a_", pool_id, app_id)` |
-| `ap_*` | Application tracking by student | `("ap_", pool_id, student)` |
-| `claimed_amount` | Claimed funds tracking | `("claimed_amount", pool_id, student)` |
-| `milestones` | Student milestones | `("milestones", pool_id, student)` |
-| `pool_deadline` | Refund deadline (ledger sequence) | `("pool_deadline", pool_id)` |
-| `school_reg` | Registered school mapping | `("school_reg", school_address)` |
-| `admin` | Platform admin address | "admin" |
-| `unclaimed_fees` | Accumulated protocol fees | "unclaimed_fees" |
-| `creation_fee` | Pool creation fee | "creation_fee" |
+| Key | Tier | Holds | Written by |
+|-----|------|-------|------------|
+| `admin` | instance | Platform admin address | `set_admin` |
+| `pool_count` | instance | Pool ID counter | `create_pool` |
+| `creation_fee` | instance | Fee charged on pool creation | `set_creation_fee` |
+| `crowdfunding_token` | instance | Global donation token | `set_crowdfunding_token` |
+| `unclaimed_fees` | instance | Accumulated protocol fees | `claim_funds`, `create_pool_with_fee`, `claim_protocol_fees` |
+| `pool_id` (a bare `u32`) | persistent | The `Pool` record | pool lifecycle calls, `donate*`, `refund_donation`, `claim_funds` |
+| `("metadata", pool_id)` | persistent | Pool title and description | `create_pool` |
+| `("saved_metadata", pool_id)` | persistent | Description, URL and image hash | `save_pool` |
+| `("pool_signers", pool_id)` | persistent | Multisig threshold and signers | `save_pool` |
+| `("pool_school", pool_id)` | persistent | School linked to the pool | `create_pool_for_school` |
+| `("pool_token", pool_id)` | persistent | Per-pool token override | `set_pool_token` |
+| `("pool_deadline", pool_id)` | persistent | Refund deadline (ledger sequence) | `set_pool_deadline` |
+| `("pool_claimed", pool_id)` | persistent | Total claimed from the pool | `claim_funds` |
+| `("emergency_withdraw", pool_id)` | persistent | Pending emergency withdrawal | `request_emergency_withdraw` |
+| `("school_reg", school)` | persistent | Registered school metadata hash | `register_school` |
+| `("a_count_", pool_id)` | persistent | Application count | `apply_to_pool` |
+| `("a_", pool_id, index)` | persistent | Application by index | `apply_to_pool` |
+| `("ap_", pool_id, student)` | persistent | Applicant marker | `apply_to_pool` |
+| `("claimed_amount", pool_id, student)` | persistent | The `Application` record | `apply_to_pool`, status changes, `claim_funds` |
+| `("milestones", pool_id, student)` | persistent | Milestone schedule | `setup_application_milestones` |
+| released flags / total (per student) | persistent | Released milestones and amount | `setup_application_milestones`, `release_milestone(s)` |
+| `(pool_id, "contribution", donor)` | persistent | Donor's current contribution | `donate*`, `refund_donation` |
+| `(pool_id, "donor", donor)` | persistent | Donor currently has funds in the pool | `donate*`, removed by `refund_donation` |
+| `(pool_id, "ever", donor)` | persistent | Donor has ever contributed | `donate*` |
+| `(pool_id, "d_count")` | persistent | Current donor count | `donate*`, `refund_donation` |
+| `(pool_id, "l_count")` | persistent | Lifetime donor count | `donate*` |
 
-### Storage Tiers and TTL Strategy
+Global configuration is small, read on most calls, and must not expire while any
+pool is alive, so it lives in instance storage. Anything that grows with pools,
+donors or applications is persistent.
 
-Soroban persistent storage entries expire after their time-to-live (TTL) elapses
-and must be restored before they can be read again. To keep long-running pools
-usable without manual restore operations, the contract splits state between
-**instance** and **persistent** storage and actively extends TTLs.
+#### Moving a key between tiers
 
-#### Instance storage (contract-wide config)
+`unclaimed_fees` and `crowdfunding_token` were persistent before issue #1812.
+Reads check instance storage first and fall back to the legacy persistent
+entry, so a contract upgraded in place keeps working. The next write puts the
+value in instance storage and removes the persistent entry, which completes the
+migration for that key. A contract deployed fresh never has a persistent copy.
 
-Global configuration is stored in instance storage, which shares a single TTL
-with the contract instance:
+### TTL Strategy
 
-- `admin` — platform administrator address
-- `creation_fee` — pool creation fee
-- `crowdfunding_token` — token used for crowdfunding donations
-- `pool_count` — total number of pools created (pool ID counter)
+Soroban entries expire when their time-to-live (TTL) elapses and must be
+restored before they can be read again. To keep long-running pools usable
+without manual restores:
 
-The instance TTL is extended on every write to these values, so the contract
-instance stays alive as long as it is being used.
-
-#### Persistent storage (per-entity data)
-
-Entity data lives in persistent storage and has its own TTL per key:
-
-- Pools (`pool`, `metadata`, `pool_school`, `pool_deadline`, ...)
-- Contributions and donor markers (`contribution`, `(pool_id, "donor", donor)`)
-- Applications (`a_*`, `ap_*`, `app_status`, `milestones`, `claimed_amount`)
-- School registrations (`school_reg`) and accumulated fees (`unclaimed_fees`)
+- **Every persistent write goes through `put_persistent`**, which writes the
+  entry and extends its TTL in one step. No persistent entry is written with
+  only the network default TTL. Reads that touch an entry (`get_contribution`,
+  `get_donor_count`, ...) extend it too.
+- **Every state-changing entrypoint extends the instance TTL**, not only the
+  ones that write config. A pool that only sees donations, refunds and claims
+  therefore keeps the instance, and the config in it, alive.
+- Extensions only happen when the remaining TTL is below the threshold, so
+  repeated calls do not pay for repeated extensions.
 
 #### Named TTL constants
 
 | Constant | Value (ledgers) | Purpose |
 |----------|-----------------|---------|
-| `PERSISTENT_TTL_THRESHOLD` | 100 | Extend persistent entries when their remaining TTL drops below this |
-| `PERSISTENT_TTL_EXTEND` | 518_400 | Target TTL applied to persistent entries (~30 days at 5s/ledger) |
-| `INSTANCE_TTL_THRESHOLD` | 100 | Extend the instance when its remaining TTL drops below this |
-| `INSTANCE_TTL_EXTEND` | 518_400 | Target TTL applied to the instance (~30 days at 5s/ledger) |
+| `PERSISTENT_TTL_THRESHOLD` | 17_280 (~24 h) | Extend a persistent entry when its remaining TTL drops below this |
+| `PERSISTENT_TTL_EXTEND` | 518_400 (~30 days) | TTL applied when a persistent entry is extended |
+| `INSTANCE_TTL_THRESHOLD` | 17_280 (~24 h) | Extend the instance when its remaining TTL drops below this |
+| `INSTANCE_TTL_EXTEND` | 518_400 (~30 days) | TTL applied when the instance is extended |
 
-#### Extension on read and write
+An entry that nobody touches for more than `PERSISTENT_TTL_EXTEND` ledgers needs
+restoring. A pool used at least once per window never does.
 
-Every read and write of a pool, contribution, application, or donor marker
-calls `extend_ttl` with the persistent threshold/extend constants. Writes to
-global config extend the instance TTL. As a result, active pools, contributions,
-and applications stay readable without a manual restore operation; only entries
-that have been completely idle for longer than the extend window need restoring.
+#### Testing TTLs
+
+`test_issue_1812_ttl_and_storage_tiers.rs` asserts the remaining TTL of every
+entry a call writes (via `get_ttl`) and advances the ledger past
+`PERSISTENT_TTL_EXTEND` with the `test_support` helpers
+(`advance_almost_to_ttl_expiry`, `advance_past_persistent_extend`) to show a pool
+stays usable across several windows. The test environment does not archive an
+expired entry on read, so remaining TTL is the signal to assert on.
 
 ---
 
-## Refund Policy
+## Refund Behaviour
 
-A donor can be refunded only if the funding goal was **not met**, or the pool
-was **cancelled**. A pool that reached its goal cannot be drained by refunds
-unless it is explicitly cancelled (issue #1808).
+`refund_donation` lowers `pool.collected` and then **recomputes the pool state**
+so it stays consistent with the collected amount:
 
-`refund_donation(pool_id, donor, token)` is evaluated in this order:
+- If the pool was `Completed` and `collected` drops below `goal`, the state
+  returns to `Active`.
+- If `collected` still meets or exceeds `goal`, the state remains `Completed`.
 
-| Pool state | Goal met | Result |
-|------------|----------|--------|
-| `Closed` (or `is_closed`) | any | rejected with `PoolIsClosed` |
-| `Disbursed`, or any student has claimed funds | any | rejected with `InvalidPoolState` |
-| `Cancelled` | any | **allowed immediately**: no deadline or grace wait |
-| `Active` | yes (`collected >= goal`) | rejected with `InvalidPoolState` |
-| `Active` | no, and approved allocations are still locked | rejected with `InvalidPoolState` |
-| `Active` | no, before the refund deadline + grace | rejected with `PoolNotExpired` |
-| `Active` | no, after the refund deadline + grace | **allowed** |
-| `Completed` | yes | rejected with `InvalidPoolState` |
-| `Paused` | any | rejected with `InvalidPoolState` |
-
-Notes:
-
-- **Cancelling voids allocations.** `cancel_pool` moves the pool to `Cancelled`,
-  which makes refunds available immediately. The sponsor may cancel only before
-  any milestone is released or funds claimed; the platform admin may cancel at
-  any time. A cancelled pool must be fully refunded before `close_pool` succeeds.
-- **Refunds never push a goal-met pool below its goal (#1665).** Because a
-  `Completed` pool cannot be refunded, `collected` can only drop below `goal` on
-  a pool that was never `Completed` or that was cancelled, so there is no state
-  to recompute after a refund.
-- **Refund deadline.** The effective deadline is the explicit `pool_deadline`
-  (see `set_pool_deadline`) if set, otherwise the funding deadline plus
-  `REFUND_GRACE_PERIOD_LEDGERS`, in ledger sequences. Refunds open once the
-  ledger is past the deadline and the grace period has elapsed.
-- On a **full refund** the donor's contribution record is cleared, so a later
-  re-donation by the same address is tracked afresh.
-
-### Pool lifecycle
-
-State changes go through one `transition` helper with an explicit table, and
-every transition emits a `pool_stat` event (issue #1811):
-
-| From | Allowed to |
-|------|------------|
-| `Active` | `Paused`, `Completed`, `Cancelled`, `Disbursed` |
-| `Paused` | `Active`, `Cancelled` |
-| `Completed` | `Cancelled`, `Disbursed` |
-| `Cancelled` | `Closed` |
-| `Disbursed` | `Closed` |
-| `Closed` | none |
-
-- `donate` moves `Active` to `Completed` when the goal is reached.
-- `cancel_pool(caller, pool_id)`: sponsor (before any release) or admin (any time).
-- `finalize_pool(caller, pool_id)`: sponsor, linked school or admin; moves the
-  pool to `Disbursed` once there are no pending applications and every approved
-  allocation is fully claimed.
-- `close_pool(pool_id)`: sponsor, from `Disbursed` or `Cancelled` (fully refunded).
-
-`set_pool_state` remains an unrestricted test/admin helper and is not part of the
-validated lifecycle.
-
-### Milestones
-
-`release_milestone` requires the student's application to be `Approved` and the
-pool to be `Active` or `Completed`. Released milestones are immutable:
-`setup_application_milestones` fails with `MilestonesAlreadyReleased` once any
-milestone has been released, and `release_milestones` rejects duplicate indexes.
+A refund is always for the donor's whole contribution, so every refund is a
+**full refund**: the donor marker `(pool_id, "donor", donor)` is removed and the
+pool's current donor count is decremented (checked, so it cannot underflow). The
+`don_refnd` event carries the updated count. A later re-donation by the same
+address counts as a current donor again; `get_lifetime_donor_count` counts them
+only once. Every entry the refund writes has its TTL extended.
 
 ---
 
@@ -368,7 +333,13 @@ Donates to a pool.
 - **Events**: Emits `DONATION_MADE` event with donor, amount, and new collected total
 
 #### `get_donor_count(env, pool_id) -> u32`
-Returns the number of unique donors for a pool.
+Returns the number of donors who currently have funds in the pool. A donor stops
+counting after a full refund and counts again if they donate afterwards.
+
+#### `get_lifetime_donor_count(env, pool_id) -> u32`
+Returns the number of distinct donors who ever contributed, including donors who
+have since been refunded. It never decreases. Pools that took donations before
+this counter existed report only donors seen since the upgrade.
 
 #### `get_contribution(env, pool_id, donor) -> u128`
 Returns the total contribution amount for a specific donor in a pool.
