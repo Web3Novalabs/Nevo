@@ -51,6 +51,12 @@ dist/
 !EVENTS_REFERENCE.md
 !CONFIGURATION_BOUNDS_TESTS.md
 !docs/pools-page.md
+!docs/contract-getters.md
+!docs/ISSUE_CODE_MISMATCHES.md
+!docs/issue-1644-set-admin-takeover.md
+!docs/issue-1829-application-lifecycle-indexing.md
+!docs/issue-1830-pool-transparency-feed.md
+!docs/issue-1831-reconciliation-extension.md
 !.github/ISSUE_TEMPLATE/bug_report.md
 !.github/ISSUE_TEMPLATE/feature_request.md
 !.github/PULL_REQUEST_TEMPLATE.md

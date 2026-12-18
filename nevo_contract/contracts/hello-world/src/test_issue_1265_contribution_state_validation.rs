@@ -36,12 +36,13 @@ fn test_contribute_to_active_pool_succeeds() {
     let creator = Address::generate(&env);
     let donor = Address::generate(&env);
     let token = create_token(&env, 100_000_000i128, &donor);
+    crate::test_support::use_funding_token(&env, &client, &token);
 
     let pool_id = client.create_pool(
         &creator,
         &String::from_str(&env, "Active Pool"),
         &String::from_str(&env, "Testing contribution to active pool"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
@@ -50,10 +51,10 @@ fn test_contribute_to_active_pool_succeeds() {
 
     let pool = client.get_pool(&pool_id);
     assert_eq!(
-        pool.3, 50_000_000u128,
+        pool.3, 50_000_000i128,
         "Active pool should accept contributions and update collected amount"
     );
-    assert_eq!(client.get_total_raised(&pool_id), 50_000_000u128);
+    assert_eq!(client.get_total_raised(&pool_id), 50_000_000i128);
 }
 
 /// (2) Contribute to Paused pool fails with InvalidPoolState (ContractError #2).
@@ -68,12 +69,13 @@ fn test_contribute_to_paused_pool_fails_with_invalid_pool_state() {
     let creator = Address::generate(&env);
     let donor = Address::generate(&env);
     let token = create_token(&env, 100_000_000i128, &donor);
+    crate::test_support::use_funding_token(&env, &client, &token);
 
     let pool_id = client.create_pool(
         &creator,
         &String::from_str(&env, "Paused Pool"),
         &String::from_str(&env, "Testing paused pool contribution constraint"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
@@ -95,12 +97,13 @@ fn test_contribute_to_completed_pool_fails() {
     let creator = Address::generate(&env);
     let donor = Address::generate(&env);
     let token = create_token(&env, 100_000_000i128, &donor);
+    crate::test_support::use_funding_token(&env, &client, &token);
 
     let pool_id = client.create_pool(
         &creator,
         &String::from_str(&env, "Completed Pool"),
         &String::from_str(&env, "Testing completed pool contribution constraint"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
@@ -122,12 +125,13 @@ fn test_contribute_to_cancelled_pool_fails() {
     let creator = Address::generate(&env);
     let donor = Address::generate(&env);
     let token = create_token(&env, 100_000_000i128, &donor);
+    crate::test_support::use_funding_token(&env, &client, &token);
 
     let pool_id = client.create_pool(
         &creator,
         &String::from_str(&env, "Cancelled Pool"),
         &String::from_str(&env, "Testing cancelled pool contribution constraint"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
@@ -149,12 +153,13 @@ fn test_contribute_to_disbursed_pool_fails() {
     let creator = Address::generate(&env);
     let donor = Address::generate(&env);
     let token = create_token(&env, 100_000_000i128, &donor);
+    crate::test_support::use_funding_token(&env, &client, &token);
 
     let pool_id = client.create_pool(
         &creator,
         &String::from_str(&env, "Disbursed Pool"),
         &String::from_str(&env, "Testing disbursed pool contribution constraint"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
@@ -176,12 +181,13 @@ fn test_contribute_to_closed_pool_fails() {
     let creator = Address::generate(&env);
     let donor = Address::generate(&env);
     let token = create_token(&env, 100_000_000i128, &donor);
+    crate::test_support::use_funding_token(&env, &client, &token);
 
     let pool_id = client.create_pool(
         &creator,
         &String::from_str(&env, "Closed Pool"),
         &String::from_str(&env, "Testing closed pool contribution constraint"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
@@ -189,7 +195,11 @@ fn test_contribute_to_closed_pool_fails() {
     client.set_pool_state(&pool_id, &PoolState::Disbursed);
     client.close_pool(&pool_id);
 
-    assert!(client.is_closed(&pool_id), "Pool must be marked closed");
+    assert_eq!(
+        client.get_pool_state(&pool_id),
+        PoolState::Closed,
+        "Pool must be marked closed"
+    );
 
     // Must fail with ContractError::PoolIsClosed (#4)
     client.donate_with_token(&pool_id, &donor, &token, &50_000_000i128);
@@ -211,10 +221,10 @@ fn test_native_donate_to_paused_pool_fails() {
         &creator,
         &String::from_str(&env, "Native Donate Paused Pool"),
         &String::from_str(&env, "Testing native donate state validation"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
     client.set_pool_state(&pool_id, &PoolState::Paused);
-    client.donate(&pool_id, &donor, &50_000_000u128);
+    client.donate(&pool_id, &donor, &50_000_000i128);
 }

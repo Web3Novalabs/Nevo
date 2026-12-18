@@ -17,7 +17,7 @@ fn test_gas_validation_pool_creation_workload_is_bounded() {
             &creator,
             &String::from_str(&env, "Bounded pool"),
             &String::from_str(&env, "Bounded creation workload"),
-            &(index as u128 + 1),
+            &(index as i128 + 1),
             &100_000u64,
         );
         assert_eq!(pool_id, index + 1);
@@ -38,17 +38,17 @@ fn test_gas_validation_donation_workload_has_no_cross_pool_growth() {
             &creator,
             &String::from_str(&env, "Donation pool"),
             &String::from_str(&env, "Bounded donation workload"),
-            &1_000_000u128,
+            &1_000_000i128,
             &100_000u64,
         );
     }
 
     for pool_id in 1..=WORKLOAD_SIZE {
-        client.donate(&pool_id, &Address::generate(&env), &100u128);
+        client.donate(&pool_id, &Address::generate(&env), &100i128);
     }
 
     for pool_id in 1..=WORKLOAD_SIZE {
-        assert_eq!(client.get_total_raised(&pool_id), 100u128);
+        assert_eq!(client.get_total_raised(&pool_id), 100i128);
     }
 }
 
@@ -63,7 +63,7 @@ fn test_gas_validation_metadata_reads_remain_bounded_after_updates() {
         &creator,
         &String::from_str(&env, "Metadata pool"),
         &String::from_str(&env, "Initial"),
-        &1_000_000u128,
+        &1_000_000i128,
         &100_000u64,
     );
 
@@ -73,6 +73,8 @@ fn test_gas_validation_metadata_reads_remain_bounded_after_updates() {
             &String::from_str(&env, "Updated metadata"),
             &String::from_str(&env, "https://example.com"),
             &String::from_str(&env, "hash"),
+            &1u32,
+            &soroban_sdk::vec![&env, creator.clone()],
         );
         assert_eq!(
             client.get_saved_pool_metadata(&pool_id).2,

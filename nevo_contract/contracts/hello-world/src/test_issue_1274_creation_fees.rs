@@ -48,7 +48,7 @@ fn test_campaign_creation_fee_sufficient_balance_succeeds() {
         &creator,
         &String::from_str(&env, "Community Library"),
         &String::from_str(&env, "Funding local library renovations"),
-        &5_000_000_000u128,
+        &5_000_000_000i128,
         &100_000u64,
         &fee_token,
     );
@@ -81,7 +81,7 @@ fn test_campaign_creation_fee_insufficient_balance_fails() {
         &creator,
         &String::from_str(&env, "Underfunded Campaign"),
         &String::from_str(&env, "Should not succeed"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
         &fee_token,
     );
@@ -107,7 +107,7 @@ fn test_campaign_creation_zero_fee_no_balance_check() {
         &creator,
         &String::from_str(&env, "Zero Fee Campaign"),
         &String::from_str(&env, "Creation should not require tokens"),
-        &2_000_000_000u128,
+        &2_000_000_000i128,
         &100_000u64,
         &fee_token,
     );
@@ -140,7 +140,7 @@ fn test_campaign_creation_fee_tokens_transferred_to_contract() {
         &creator,
         &String::from_str(&env, "Fee Balance Campaign"),
         &String::from_str(&env, "Testing token movement"),
-        &5_000_000_000u128,
+        &5_000_000_000i128,
         &100_000u64,
         &fee_token,
     );
@@ -173,16 +173,12 @@ fn test_campaign_creation_fee_event_emitted() {
         &creator,
         &String::from_str(&env, "Event Campaign"),
         &String::from_str(&env, "Testing event emissions"),
-        &3_000_000_000u128,
+        &3_000_000_000i128,
         &100_000u64,
         &fee_token,
     );
 
-    let events = env.events().all();
-    let contract_events_count = events
-        .iter()
-        .filter(|(contract, _topics, _data)| *contract == contract_id)
-        .count();
+    let contract_events_count = crate::test_support::event_count(&env, &contract_id);
 
     assert!(contract_events_count >= 2);
 }

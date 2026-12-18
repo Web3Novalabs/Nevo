@@ -107,7 +107,7 @@ fn test_milestone_sum_zero_rejected_when_no_approved_amount() {
 
 /// An empty milestone list is always rejected with "Milestones required".
 #[test]
-#[should_panic(expected = "Milestones required")]
+#[should_panic(expected = "Error(Contract, #50)")]
 fn test_empty_milestone_list_rejected() {
     let env = Env::default();
     env.mock_all_auths();
@@ -501,7 +501,7 @@ fn test_setup_milestones_for_non_applicant_panics() {
 /// Attempting to set up milestones for a Pending (not approved) student must
 /// panic with "Application is not approved".
 #[test]
-#[should_panic(expected = "Application is not approved")]
+#[should_panic(expected = "Error(Contract, #25)")]
 fn test_setup_milestones_pending_student_panics() {
     let env = Env::default();
     env.mock_all_auths();

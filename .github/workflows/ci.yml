@@ -176,6 +176,8 @@ jobs:
       - name: Install stellar-cli
         if: steps.stellar-cli-cache.outputs.cache-hit != 'true'
         run: cargo install --locked stellar-cli --version ${{ env.STELLAR_CLI_VERSION }}
+      - name: Check every test file is declared as a module
+        run: bash scripts/check_test_modules.sh
 
       - name: Build contract
         run: stellar contract build
