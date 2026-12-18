@@ -8,13 +8,11 @@ import { EmptyState } from '@/components/EmptyState';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { WalletAddress } from '@/components/WalletAddress';
 import { CopyButton } from '@/components/CopyButton';
-import { useNotificationCenter } from '@/components/NotificationCenter';
+import { toast } from '@/components/Toast';
 import { usePoolsStore } from '@/src/store/poolsStore';
 import type { Pool } from '@/src/store/poolsStore';
 import { useWalletStore } from '@/src/store/walletStore';
-import { closePool, submitSignedXdr, withdrawPool } from '@/lib/api-client';
 import { signTransaction } from '@/lib/stellar';
-import { NETWORK_PASSPHRASE } from '@/lib/env';
 import {
   closePool,
   submitSignedXdr,
@@ -24,7 +22,6 @@ import {
   updatePoolComment,
   deletePoolComment,
 } from '@/lib/api-client';
-import { signTransaction } from '@stellar/freighter-api';
 
 // Testnet XLM native contract address (same as api-client)
 const TESTNET_XLM_CONTRACT =
@@ -99,11 +96,9 @@ function PoolDetailPageContent() {
   const [contributors, setContributors] = useState<Contributor[]>([]);
   const [comments, setComments] = useState<Comment[]>([]);
   const [commentsLoading, setCommentsLoading] = useState(true);
-  const [commentsLoading, setCommentsLoading] = useState(false);
   const [donateOpen, setDonateOpen] = useState(false);
   const [isClosing, setIsClosing] = useState(false);
   const [withdrawStep, setWithdrawStep] = useState<WithdrawStep>('idle');
-  const { notify } = useNotificationCenter();
 
   const handleWithdraw = async () => {
     if (!pool || !publicKey) return;
@@ -112,24 +107,18 @@ function PoolDetailPageContent() {
       const { unsignedXdr } = await withdrawPool(pool.id);
 
       setWithdrawStep('signing');
-      const signedTxXdr = await signTransaction(unsignedXdr, {
-        networkPassphrase: NETWORK_PASSPHRASE,
-      });
+      const signedTxXdr = await signTransaction(unsignedXdr);
 
       setWithdrawStep('submitting');
       await submitSignedXdr(signedTxXdr);
-      notify({ type: 'success', title: 'Withdrawal successful' });
+      toast('Withdrawal successful', 'success');
 
       // TODO(#1736): poll RPC getTransaction(hash) until SUCCESS/FAILED before refresh
       setContributors([]);
       await fetchPool(Number(pool.id));
     } catch (err: unknown) {
       const error = err as Error;
-      notify({
-        type: 'error',
-        title: 'Failed to withdraw funds',
-        message: error.message,
-      });
+      toast(`Failed to withdraw funds: ${error.message}`, 'error');
       console.error(error);
     } finally {
       setWithdrawStep('idle');
@@ -155,20 +144,14 @@ function PoolDetailPageContent() {
       setIsClosing(true);
       const { unsignedXdr } = await closePool(pool.id);
 
-      const signedTxXdr = await signTransaction(unsignedXdr, {
-        networkPassphrase: NETWORK_PASSPHRASE,
-      });
+      const signedTxXdr = await signTransaction(unsignedXdr);
 
       await submitSignedXdr(signedTxXdr);
-      notify({ type: 'success', title: 'Pool closed successfully' });
+      toast('Pool closed successfully', 'success');
 
       await fetchPool(Number(pool.id));
     } catch (err: unknown) {
-      notify({
-        type: 'error',
-        title: 'Failed to close pool',
-        message: parseApiError(err),
-      });
+      toast(`Failed to close pool: ${parseApiError(err)}`, 'error');
       console.error(err);
     } finally {
       setIsClosing(false);

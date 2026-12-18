@@ -1,5 +1,5 @@
 export { useWalletStore } from './walletStore';
-export { getStoredAccessToken, clearAuth } from './walletStore';
+export { getStoredAccessToken, clearAuth } from '@/lib/jwt-storage';
 export { usePoolsStore } from './poolsStore';
 export type { Pool, PoolStatus } from './poolsStore';
 export { useDonationsStore } from './donationsStore';

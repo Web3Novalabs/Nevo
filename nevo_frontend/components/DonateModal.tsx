@@ -9,7 +9,7 @@ import {
   getDonationTokenAddress,
 } from '@/lib/contract-service';
 import { parseApiError } from '@/lib/errors';
-import { useXdrTransaction } from '@/lib/useXdrTransaction';
+import { useXdrTransaction } from '@/hooks/useXdrTransaction';
 import type { Pool } from '@/src/store/poolsStore';
 import { CopyButton } from './CopyButton';
 import { WalletAddress } from './WalletAddress';
@@ -125,7 +125,7 @@ export function DonateModal({
     setErrorMsg(message);
     setStep('error');
     addNotification({
-      type: 'error',
+      type: 'system',
       title: 'Donation failed',
       message,
     });
@@ -179,7 +179,7 @@ export function DonateModal({
       setTxHash(hash);
       setStep('success');
       addNotification({
-        type: 'success',
+        type: 'donation',
         title: 'Donation successful',
         message: `You donated ${amount} ${asset} to ${pool.title}.`,
       });

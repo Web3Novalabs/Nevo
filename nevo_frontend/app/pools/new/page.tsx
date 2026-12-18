@@ -9,8 +9,7 @@ import { contractService } from '@/lib/contract-service';
 import { useWalletStore } from '@/src/store/walletStore';
 import { parseApiError } from '@/lib/errors';
 import { signTransaction } from '@/lib/stellar';
-import { useNotificationStore } from '@/src/store/notificationStore';
-import { env } from '@/lib/env';
+import { useNotificationsStore } from '@/src/store/notificationsStore';
 
 import {
   validateFormData,
@@ -338,17 +337,14 @@ function CreatePoolPageContent() {
 
       // Sign the unsigned XDR through the shared wallet abstraction
       setSubmitStep('signing');
-      const signedXdr = await signTransaction(
-        createPoolResult.unsignedXdr,
-        env.networkPassphrase
-      );
+      const signedXdr = await signTransaction(createPoolResult.unsignedXdr);
 
       // Submit signed XDR
       setSubmitStep('submitting');
       await submitSignedXdr(signedXdr);
 
-      useNotificationStore.getState().addNotification({
-        type: 'success',
+      useNotificationsStore.getState().addNotification({
+        type: 'pool_update',
         title: 'Pool created',
         message: 'Your pool was created successfully.',
       });
@@ -358,8 +354,8 @@ function CreatePoolPageContent() {
     } catch (error) {
       const message = parseApiError(error);
       setErrors({ submit: message });
-      useNotificationStore.getState().addNotification({
-        type: 'error',
+      useNotificationsStore.getState().addNotification({
+        type: 'system',
         title: 'Pool creation failed',
         message,
       });

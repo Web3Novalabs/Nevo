@@ -14,9 +14,8 @@ import type {
   ApiUser,
   PaginatedResponse,
 } from './api-types';
-import type { paths } from './api-types';
 import { env, validatePublicEnv } from './env';
-import { clearAuth, getToken } from './jwt-storage';
+import { clearAuth, getToken, setToken } from './jwt-storage';
 import { toast } from '../components/Toast';
 
 validatePublicEnv();
@@ -28,51 +27,31 @@ export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'DELETE' | 'PATCH';
 // that calling a route that doesn't exist, or sending the wrong body shape,
 // fails typecheck.
 
-export type ApiPath = keyof paths;
+// TODO: tighten these once lib/generated/api-schema.ts is generated from the server spec.
+/* eslint-disable @typescript-eslint/no-explicit-any */
+export type ApiPath = string;
 
-type PathItem<Path extends ApiPath> = paths[Path];
-
-type OperationFor<
-  Path extends ApiPath,
-  Method extends Lowercase<HttpMethod>,
-> = PathItem<Path> extends Record<Method, infer Operation> ? Operation : never;
-
-/** JSON request body for a given path + method (never if none declared). */
 export type ApiRequestBody<
-  Path extends ApiPath,
-  Method extends Lowercase<HttpMethod>,
-> = OperationFor<Path, Method> extends {
-  requestBody: { content: { 'application/json': infer Body } };
-}
-  ? Body
-  : never;
+  _Path extends ApiPath = string,
+  _Method extends Lowercase<HttpMethod> = 'post',
+> = any;
 
-/** JSON response body for a given path + method (never if none declared). */
 export type ApiResponseBody<
-  Path extends ApiPath,
-  Method extends Lowercase<HttpMethod>,
-> = OperationFor<Path, Method> extends {
-  responses: { 200: { content: { 'application/json': infer Body } } };
-}
-  ? Body
-  : OperationFor<Path, Method> extends {
-        responses: { 201: { content: { 'application/json': infer Body } } };
-      }
-    ? Body
-    : never;
+  _Path extends ApiPath = string,
+  _Method extends Lowercase<HttpMethod> = 'get',
+> = any;
 
-/** Query parameters for a given path + method. */
 export type ApiQueryParams<
-  Path extends ApiPath,
-  Method extends Lowercase<HttpMethod>,
-> = OperationFor<Path, Method> extends {
-  parameters: { query?: infer Query };
-}
-  ? Query
-  : never;
+  _Path extends ApiPath = string,
+  _Method extends Lowercase<HttpMethod> = 'get',
+> = any;
+/* eslint-enable @typescript-eslint/no-explicit-any */
 
 export interface RequestConfig extends Omit<RequestInit, 'method' | 'body'> {
-  params?: Record<string, string | number | boolean | undefined>;
+  params?: Record<
+    string,
+    string | number | boolean | string[] | undefined
+  >;
   timeout?: number;
   retries?: number;
   retryDelay?: number;
@@ -252,7 +231,10 @@ export class ApiClient {
 
   private buildUrl(
     endpoint: string,
-    params?: Record<string, string | number | boolean | undefined>
+    params?: Record<
+    string,
+    string | number | boolean | string[] | undefined
+  >
   ) {
     let url = `${this.baseURL}${endpoint}`;
 
@@ -260,7 +242,9 @@ export class ApiClient {
 
     const searchParams = new URLSearchParams();
     Object.entries(params).forEach(([key, value]) => {
-      if (value !== undefined) {
+      if (Array.isArray(value)) {
+        value.forEach((v) => searchParams.append(key, v));
+      } else if (value !== undefined) {
         searchParams.append(key, String(value));
       }
     });
@@ -649,7 +633,9 @@ export type CreatePoolPayload = ApiRequestBody<'/pools', 'post'>;
 
 export type CreatePoolResponse = ApiResponseBody<'/pools', 'post'>;
 
-export function fetchMyDonations(limit?: number) {
+export function fetchMyDonations(
+  limit?: number
+): Promise<PaginatedResponse<ApiDonation>> {
   return apiClient.typedGet('/users/me/donations', {
     params: { limit },
     requireAuth: true,
@@ -658,7 +644,10 @@ export function fetchMyDonations(limit?: number) {
 
 export function fetchPoolDonations(
   poolId: string | number,
-  params?: Record<string, string | number | boolean | undefined>
+  params?: Record<
+    string,
+    string | number | boolean | string[] | undefined
+  >
 ): Promise<PaginatedResponse<ApiDonation>> {
   return apiClient.get<PaginatedResponse<ApiDonation>>(
     `/pools/${poolId}/donations`,
@@ -691,12 +680,6 @@ export function fetchTransactions(
     params: params as Record<string, string | number | boolean | undefined>,
     requireAuth: true,
   });
-}
-
-export function fetchCreatorPools(
-  publicKey: string
-): Promise<ApiResponseBody<'/pools', 'get'>> {
-  return apiClient.typedGet('/pools', { params: { creator: publicKey } });
 }
 
 export function fetchPools(

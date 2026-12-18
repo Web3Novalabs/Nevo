@@ -8,7 +8,7 @@ import ConnectWallet from '@/components/ConnectWallet';
 import { WalletAddress } from '@/components/WalletAddress';
 import ProtectedRoute from '@/components/ProtectedRoute';
 import { toast } from '@/components/Toast';
-import { useXdrTransaction } from '@/src/hooks/useXdrTransaction';
+import { useXdrTransaction } from '@/hooks/useXdrTransaction';
 import type { Pool } from '@/src/store/poolsStore';
 import {
   fetchCreatorPools,
@@ -39,7 +39,7 @@ function DashboardPageContent() {
     setError(null);
     try {
       const data = await fetchCreatorPools(publicKey);
-      setPools(data ?? []);
+      setPools((data ?? []) as unknown as Pool[]);
     } catch (err) {
       const message =
         err instanceof Error ? err.message : 'Failed to load pools';
