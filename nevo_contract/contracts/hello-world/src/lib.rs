@@ -468,6 +468,60 @@ fn extend_persistent_ttl<K: soroban_sdk::IntoVal<Env, soroban_sdk::Val>>(env: &E
     }
 }
 
+/// Shared accounting for `donate` and `donate_with_token`: updates collected,
+/// transitions the pool to `Completed` once the goal is reached, and tracks
+/// the donor count and per-donor contribution. Returns the new collected total.
+fn record_contribution(
+    env: &Env,
+    pool_id: u32,
+    pool: Pool,
+    donor: &Address,
+    amount: i128,
+) -> i128 {
+    let new_collected = pool
+        .collected
+        .checked_add(amount)
+        .expect("Collected amount overflow");
+    let next_state = if new_collected >= pool.goal {
+        PoolState::Completed
+    } else {
+        pool.state.clone()
+    };
+    let updated_pool = Pool {
+        collected: new_collected,
+        state: next_state,
+        last_donation_at: env.ledger().timestamp(),
+        ..pool
+    };
+    env.storage().persistent().set(&pool_id, &updated_pool);
+    extend_persistent_ttl(env, &pool_id);
+
+    let donor_key = (pool_id, "donor", donor);
+    if !env.storage().persistent().has(&donor_key) {
+        env.storage().persistent().set(&donor_key, &true);
+        extend_persistent_ttl(env, &donor_key);
+        let count_key = (pool_id, "d_count");
+        let donor_count: u32 = env
+            .storage()
+            .persistent()
+            .get::<_, u32>(&count_key)
+            .unwrap_or(0);
+        env.storage()
+            .persistent()
+            .set(&count_key, &(donor_count + 1));
+        extend_persistent_ttl(env, &count_key);
+    } else {
+        extend_persistent_ttl(env, &donor_key);
+    }
+
+    let contrib_key = (pool_id, "contribution", donor);
+    let current_contrib: i128 = env.storage().persistent().get(&contrib_key).unwrap_or(0);
+    env.storage()
+        .persistent()
+        .set(&contrib_key, &(current_contrib + amount));
+    extend_persistent_ttl(env, &contrib_key);
+
+    new_collected
 /// Write a persistent entry and extend its TTL in one step.
 ///
 /// Every persistent write in the contract goes through this helper (issue
@@ -1076,6 +1130,7 @@ impl Contract {
             env.panic_with_error(ContractError::CampaignExpired);
         }
 
+        let new_collected = record_contribution(&env, pool_id, pool, &donor, amount);
         validation::validate_positive_amount(&env, amount);
         let new_collected = validation::checked_add_amount(&env, pool.collected, amount);
         let next_state = if new_collected >= pool.goal {
@@ -1345,6 +1400,7 @@ impl Contract {
     /// - `ContractError::InvalidPoolState` if the pool is not in Active state
     /// - `ContractError::DuplicateApplication` if the student has already applied to this pool
     /// - `ContractError::CampaignExpired` if the application deadline has passed
+    /// - `ContractError::PoolHasNoLinkedSchool` if the pool has no linked school
     pub fn apply_to_pool(env: Env, pool_id: u32, student: Address, application_data: String) {
         extend_instance_ttl(&env);
         student.require_auth();
@@ -1366,6 +1422,11 @@ impl Contract {
 
         if env.ledger().timestamp() >= pool.application_deadline {
             env.panic_with_error(ContractError::CampaignExpired);
+        }
+
+        let pool_school_key = (Symbol::new(&env, POOL_SCHOOL_PREFIX), pool_id);
+        if !env.storage().persistent().has(&pool_school_key) {
+            env.panic_with_error(ContractError::PoolHasNoLinkedSchool);
         }
 
         let applicant_key = (
@@ -2509,6 +2570,7 @@ impl Contract {
         let token_client = token::Client::new(&env, &token_address);
         token_client.transfer(&donor, &env.current_contract_address(), &amount);
 
+        let new_collected = record_contribution(&env, pool_id, pool, &donor, amount);
         let new_collected = validation::checked_add_amount(&env, pool.collected, amount);
 
         let updated_pool = Pool {
@@ -3168,8 +3230,11 @@ mod test_issue_1332_claim_protocol_fees;
 mod test_issue_1333_creation_fee_config;
 mod test_issue_1334_get_pool_metadata;
 mod test_issue_1650_token_resolution;
+mod test_issue_1651_1653;
 
 
+// TODO: port to current testutils API
+// mod test_issue_1652_application_deadline;
 // mod test_issue_1652_application_deadline; // TODO: port to current soroban-sdk testutils API
 mod test_timestamp_edge_cases;
 #[cfg(test)]
