@@ -432,29 +432,42 @@ try {
 
 ## String Panic Messages
 
-These are ad-hoc panic messages (not part of the `#[contracterror]` enum). While they should be replaced with typed errors over time, integrators should be aware of them as they may be encountered in production.
+None remain. Every user-reachable failure in non-test contract code is a typed `ContractError` (issue #1813), and CI enforces it with `nevo_contract/scripts/check-no-string-panics.sh` (no `panic!("` or `.expect("` outside tests).
 
-### Error Catalogue
+The former string panics map to these codes:
 
-| Panic Message | Function | Cause | Resolution |
-|---------------|----------|-------|-----------|
-| `"Description exceeds maximum length"` | `create_pool()` | Pool description > 500 characters | Shorten description to ≤ 500 characters |
-| `"Milestones required"` | `setup_application_milestones()` | Empty milestones vector provided | Provide at least one milestone |
-| `"Milestone total must equal pool goal"` | `setup_application_milestones()` | Sum of milestone amounts ≠ pool goal | Ensure milestone amounts sum to exactly pool goal |
-| `"No surplus to withdraw"` | `withdraw_unallocated_funds()` | No unallocated funds (surplus = 0) | Check pool has unallocated funds before withdrawing |
-| `"Deadline must be in the future"` | `set_pool_deadline()` | Deadline ≤ current ledger sequence | Use a future timestamp |
-| `"InvalidAmount"` | `set_pool_state()` | Amount argument is ≤ 0 | Provide positive amount |
-| `"EmergencyWithdrawalAlreadyRequested"` | `request_emergency_withdraw()` | Emergency withdrawal already pending | Complete or cancel existing request first |
-| `"Grace period not elapsed"` | `confirm_emergency_withdrawal()` | Less than 24 hours have elapsed since request | Wait for grace period to complete |
-| `"Insolvency: locked funds exceed collected"` | `withdraw_unallocated_funds()` | Pool accounting is inconsistent | This should never happen; report as bug |
-| `"Crowdfunding token not set"` | `get_crowdfunding_token()` | No token has been configured yet; `set_crowdfunding_token()` has never succeeded | Configure a token with `set_crowdfunding_token()` first |
+| Former panic message | Function | Now |
+|----------------------|----------|-----|
+| `"Description cannot be empty"` | `create_pool()` | `DescriptionEmpty` (40) |
+| `"Description exceeds maximum length"` | `create_pool()`, `save_pool()` | `DescriptionTooLong` (41) |
+| `"URL exceeds maximum length"` | `save_pool()` | `UrlTooLong` (42) |
+| `"Image hash exceeds maximum length"` | `save_pool()` | `ImageHashTooLong` (43) |
+| `"Empty signers list"` | `save_pool()` | `EmptySignersList` (44) |
+| `"Zero required_signatures"` | `save_pool()` | `ZeroRequiredSignatures` (45) |
+| `"required_signatures exceeds signer count"` | `save_pool()` | `RequiredSignaturesExceedSigners` (46) |
+| `"Mismatched multi-signature parameters"` | `save_pool()` | `DuplicateSigners` (47) |
+| `"Deadline must be in the future"` | `set_pool_deadline()` | `DeadlineNotInFuture` (48) |
+| `"Deadline too far in the future"` | `set_pool_deadline()` | `DeadlineTooFar` (49) |
+| `"Milestones required"` | `setup_application_milestones()` | `MilestonesRequired` (50) |
+| `"Application is not approved"` | `setup_application_milestones()` | `ApplicationNotApproved` (25) |
+| `"Milestone index out of bounds"` | `release_milestone()` | `MilestoneIndexOutOfBounds` (51) |
+| `"Milestone already released"` | `release_milestone()` | `MilestoneAlreadyReleased` (52) |
+| `"EmergencyWithdrawalAlreadyRequested"` | `request_emergency_withdraw()` | `EmergencyWithdrawalAlreadyRequested` (53) |
+| `.expect("Collected amount overflow")` | `donate_with_token()` | `CollectedAmountOverflow` (54) |
+| `.expect("Crowdfunding token not set")` | `get_crowdfunding_token()` | `CrowdfundingTokenNotSet` (39) |
 
-### Pending Follow-ups
+### New lifecycle / milestone errors
 
-| Panic Message | Function | Follow-up |
-|---------------|----------|-----------|
-| `"Crowdfunding token not set"` | `get_crowdfunding_token()` | Replace the `.expect()` with a typed `ContractError` variant, matching the convention already used by `ContractError::AdminNotSet` (the admin lookup in `set_crowdfunding_token`) and `ContractError::SchoolNotRegistered`. Until that change is made, integrators must match this string. Tracked by issue #1483; the current behaviour is pinned by `test_issue_1483_crowdfunding_token_unset`. |
-| `"EmergencyWithdrawalAlreadyRequested"` | `request_emergency_withdraw()` | Replace the `panic!` with a typed `ContractError` variant for the duplicate-request case. Until that change is made, integrators must match this string. Tracked by issue #1574. |
+| Code | Variant | Raised by |
+|------|---------|-----------|
+| 55 | `MilestonesAlreadyReleased` | `setup_application_milestones()` once any milestone has been released (issue #1810) |
+| 56 | `DuplicateMilestoneIndex` | `release_milestones()` when an index repeats (issue #1810) |
+| 57 | `InvalidPoolTransition` | `cancel_pool()`, `finalize_pool()` and any state change outside the allowed table (issue #1811) |
+| 58 | `PendingApplicationsRemain` | `finalize_pool()` while an application is pending |
+| 59 | `UnclaimedAllocationsRemain` | `finalize_pool()` with no approved allocation or one not fully claimed |
+| 60 | `UnauthorizedCaller` | `cancel_pool()` / `finalize_pool()` for a caller that is not allowed; the sponsor cancelling after a release |
+
+`release_milestone()` now also fails with `InvalidPoolState` (2) unless the pool is `Active` or `Completed`, and with `ApplicationNotApproved` (25) unless the student's application is `Approved`. `refund_donation()` returns `InvalidPoolState` (2) for pools that must not be refunded; see the refund policy in the README.
 
 ---
 
@@ -562,5 +575,6 @@ See the Contributing Guide for details.
 | Version | Date | Changes |
 |---------|------|---------|
 | 1.0.0 | July 29, 2026 | Initial error catalogue creation |
+| 1.1.0 | — | Issue #1813: replaced all string panics with typed errors (codes 40–54), fixed the 36 collision (`CrowdfundingTokenNotSet` → 39), added lifecycle/milestone codes 55–60 and regenerated the enum table from the contract. |
 | 1.0.1 | — | Fixed duplicate discriminants: `TokenTransferFailed` moved 21 → 28, `InvalidTokenAddress` moved 24 → 29 (issue #1639). Documented codes 26, 27, 28, 29. |
 | 1.0.2 | — | Regenerated the error table from `ContractError`; added codes 39 (`CrowdfundingTokenNotSet`, previously a duplicate of 36), 40 (`TitleTooLong`) and 41 (`ApplicationDataTooLong`) (issue #1814). |

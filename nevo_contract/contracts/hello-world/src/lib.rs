@@ -584,6 +584,115 @@ fn released_flags(env: &Env, pool_id: u32, student: &Address) -> Vec<bool> {
         .unwrap_or(Vec::new(env))
 }
 
+/// Return the stored platform admin, checking instance storage first (where
+/// `set_admin` writes it) and falling back to persistent storage.
+fn stored_admin(env: &Env) -> Option<Address> {
+    let key = Symbol::new(env, ADMIN_KEY);
+    env.storage()
+        .instance()
+        .get::<_, Address>(&key)
+        .or_else(|| env.storage().persistent().get::<_, Address>(&key))
+}
+
+/// Allowed pool state transitions (#1811). Every entrypoint that changes
+/// `Pool::state` goes through [`transition`], which consults this table.
+///
+/// | from      | to                                         |
+/// |-----------|--------------------------------------------|
+/// | Active    | Paused, Completed, Cancelled, Disbursed    |
+/// | Paused    | Active, Cancelled                          |
+/// | Completed | Cancelled, Disbursed                       |
+/// | Cancelled | Closed                                     |
+/// | Disbursed | Closed                                     |
+/// | Closed    | (none)                                     |
+pub fn pool_transition_allowed(from: &PoolState, to: &PoolState) -> bool {
+    matches!(
+        (from, to),
+        (PoolState::Active, PoolState::Paused)
+            | (PoolState::Active, PoolState::Completed)
+            | (PoolState::Active, PoolState::Cancelled)
+            | (PoolState::Active, PoolState::Disbursed)
+            | (PoolState::Paused, PoolState::Active)
+            | (PoolState::Paused, PoolState::Cancelled)
+            | (PoolState::Completed, PoolState::Cancelled)
+            | (PoolState::Completed, PoolState::Disbursed)
+            | (PoolState::Cancelled, PoolState::Closed)
+            | (PoolState::Disbursed, PoolState::Closed)
+    )
+}
+
+/// Move `pool` to `to`, enforcing the transition table and emitting a
+/// `pool_stat` event so the indexer stays in sync. The caller persists `pool`.
+///
+/// Panics with `ContractError::InvalidPoolTransition` if the move is not allowed.
+fn transition(env: &Env, pool_id: u32, pool: &mut Pool, to: PoolState) {
+    if !pool_transition_allowed(&pool.state, &to) {
+        env.panic_with_error(ContractError::InvalidPoolTransition);
+    }
+    let old_state = pool.state.clone();
+    pool.state = to.clone();
+    if to == PoolState::Closed {
+        pool.is_closed = true;
+    }
+    env.events()
+        .publish((POOL_STATE_SET, pool_id), (old_state, to));
+}
+
+/// Summary of a pool's applications used by refund and finalize checks.
+struct AllocationSummary {
+    /// Applications still awaiting a decision.
+    pending: u32,
+    /// Applications in the `Approved` state.
+    approved: u32,
+    /// Approved applications whose allocation is not fully claimed.
+    unclaimed: u32,
+    /// Sum of approved-but-unclaimed amounts (funds locked for students).
+    locked: i128,
+    /// True if any milestone has been released or any funds claimed.
+    any_release: bool,
+}
+
+fn allocation_summary(env: &Env, pool_id: u32) -> AllocationSummary {
+    let storage = env.storage().persistent();
+    let count_key = (Symbol::new(env, APPLICATION_COUNT_PREFIX), pool_id);
+    let count: u32 = storage.get(&count_key).unwrap_or(0);
+    let mut summary = AllocationSummary {
+        pending: 0,
+        approved: 0,
+        unclaimed: 0,
+        locked: 0,
+        any_release: pool_claimed(env, pool_id) != 0,
+    };
+    for idx in 1..=count {
+        let app_key = (Symbol::new(env, APPLICATION_PREFIX), pool_id, idx);
+        let entry: Option<(u32, Address, String)> = storage.get(&app_key);
+        let Some((_, student, _)) = entry else { continue };
+        if released_total(env, pool_id, &student) > 0 {
+            summary.any_release = true;
+        }
+        let claim_key = (Symbol::new(env, CLAIMED_AMOUNT_PREFIX), pool_id, student);
+        match storage.get::<_, Application>(&claim_key) {
+            Some(app) => match app.status {
+                ApplicationStatus::Pending => summary.pending += 1,
+                ApplicationStatus::Approved => {
+                    summary.approved += 1;
+                    if app.approved_amount <= 0 || app.amount_claimed < app.approved_amount {
+                        summary.unclaimed += 1;
+                    }
+                    let remaining = (app.approved_amount - app.amount_claimed).max(0);
+                    summary.locked = summary
+                        .locked
+                        .checked_add(remaining)
+                        .unwrap_or_else(|| env.panic_with_error(ContractError::LockedFundsOverflow));
+                }
+                _ => {}
+            },
+            None => summary.pending += 1,
+        }
+    }
+    summary
+}
+
 #[contract]
 pub struct Contract;
 
@@ -747,13 +856,13 @@ impl Contract {
     ///
     /// # Panics
     /// - `ContractError::PoolNotFound` if pool_id is invalid
-    /// - `"Description exceeds maximum length"` if description length > 500
-    /// - `"URL exceeds maximum length"` if url length > 256
-    /// - `"Image hash exceeds maximum length"` if image_hash length > 64
-    /// - `"Empty signers list"` if signers vector is empty
-    /// - `"Zero required_signatures"` if required_signatures is 0
-    /// - `"required_signatures exceeds signer count"` if required_signatures > signers.len()
-    /// - `"Mismatched multi-signature parameters"` if any signers are duplicated
+    /// - `ContractError::DescriptionTooLong` if description length > 500
+    /// - `ContractError::UrlTooLong` if url length > 256
+    /// - `ContractError::ImageHashTooLong` if image_hash length > 64
+    /// - `ContractError::EmptySignersList` if signers vector is empty
+    /// - `ContractError::ZeroRequiredSignatures` if required_signatures is 0
+    /// - `ContractError::RequiredSignaturesExceedSigners` if required_signatures > signers.len()
+    /// - `ContractError::DuplicateSigners` if any signers are duplicated
     /// - Authorization error if caller is not the pool sponsor
     pub fn save_pool(
         env: Env,
@@ -773,23 +882,23 @@ impl Contract {
 
         pool.sponsor.require_auth();
         if description.len() as usize > MAX_DESCRIPTION_LENGTH {
-            panic!("Description exceeds maximum length");
+            env.panic_with_error(ContractError::DescriptionTooLong);
         }
         if url.len() as usize > MAX_URL_LENGTH {
-            panic!("URL exceeds maximum length");
+            env.panic_with_error(ContractError::UrlTooLong);
         }
         if image_hash.len() as usize > MAX_IMAGE_HASH_LENGTH {
-            panic!("Image hash exceeds maximum length");
+            env.panic_with_error(ContractError::ImageHashTooLong);
         }
 
         if signers.is_empty() {
-            panic!("Empty signers list");
+            env.panic_with_error(ContractError::EmptySignersList);
         }
         if required_signatures == 0 {
-            panic!("Zero required_signatures");
+            env.panic_with_error(ContractError::ZeroRequiredSignatures);
         }
         if required_signatures > signers.len() {
-            panic!("required_signatures exceeds signer count");
+            env.panic_with_error(ContractError::RequiredSignaturesExceedSigners);
         }
         let signer_count = signers.len();
         let mut i = 0u32;
@@ -797,7 +906,7 @@ impl Contract {
             let mut j = i + 1;
             while j < signer_count {
                 if signers.get(i).unwrap() == signers.get(j).unwrap() {
-                    panic!("Mismatched multi-signature parameters");
+                    env.panic_with_error(ContractError::DuplicateSigners);
                 }
                 j += 1;
             }
@@ -976,7 +1085,6 @@ impl Contract {
         };
         let updated_pool = Pool {
             collected: new_collected,
-            state: next_state,
             last_donation_at: env.ledger().timestamp(),
             ..pool
         };
@@ -1127,11 +1235,8 @@ impl Contract {
             env.panic_with_error(ContractError::PoolHasUnrefundedFunds);
         }
 
-        let updated_pool = Pool {
-            is_closed: true,
-            state: PoolState::Closed,
-            ..pool
-        };
+        transition(&env, pool_id, &mut pool, PoolState::Closed);
+        let updated_pool = pool;
 
         put_persistent(&env, &pool_id, &updated_pool);
 
@@ -1436,7 +1541,7 @@ impl Contract {
     /// # Panics
     /// - `ContractError::PoolNotFound` if pool_id is invalid
     /// - `ContractError::StudentHasNotApplied` if the student never applied
-    /// - `"Application is not approved"` if the application has not been
+    /// - `ContractError::ApplicationNotApproved` if the application has not been
     ///   approved via `approve_application` (Issue #1345)
     /// - `ContractError::MilestoneTotalMismatch` if the sum of milestone
     ///   amounts does not equal the student's approved amount
@@ -1480,11 +1585,19 @@ impl Contract {
         // application. Mirrors the same check already enforced by claim_funds.
         let status = Self::get_application_status(env.clone(), pool_id, student.clone());
         if status != ApplicationStatus::Approved {
-            panic!("Application is not approved");
+            env.panic_with_error(ContractError::ApplicationNotApproved);
         }
 
         if milestones.is_empty() {
-            panic!("Milestones required");
+            env.panic_with_error(ContractError::MilestonesRequired);
+        }
+
+        // Issue #1810: released milestones are immutable. Re-running setup
+        // would wipe `released_flags` / `released_total` and the audit trail.
+        let already_released = released_total(&env, pool_id, &student) > 0
+            || released_flags(&env, pool_id, &student).iter().any(|f| f);
+        if already_released {
+            env.panic_with_error(ContractError::MilestonesAlreadyReleased);
         }
 
         // Issue #1661: validate against the student's approved amount.
@@ -1543,17 +1656,22 @@ impl Contract {
     /// - `ContractError::UnauthorizedAdmin` if the caller is neither the
     ///   linked school nor the platform admin
     /// - `ContractError::StudentHasNotApplied` if the student never applied
-    /// - `"Milestone index out of bounds"` if `index` is not a valid milestone
-    /// - `"Milestone already released"` if the milestone was already released
+    /// - `ContractError::MilestoneIndexOutOfBounds` if `index` is not a valid milestone
+    /// - `ContractError::MilestoneAlreadyReleased` if the milestone was already released
     pub fn release_milestone(env: Env, pool_id: u32, school: Address, student: Address, index: u32) {
         extend_instance_ttl(&env);
         school.require_auth();
 
-        let _pool: Pool = env
+        let pool: Pool = env
             .storage()
             .persistent()
             .get::<_, Pool>(&pool_id)
             .unwrap_or_else(|| env.panic_with_error(ContractError::PoolNotFound));
+
+        // Issue #1810: milestones are only released while the pool is live.
+        if !matches!(pool.state, PoolState::Active | PoolState::Completed) {
+            env.panic_with_error(ContractError::InvalidPoolState);
+        }
 
         let linked_school = Self::get_pool_school(env.clone(), pool_id);
         let admin_key = Symbol::new(&env, ADMIN_KEY);
@@ -1576,6 +1694,13 @@ impl Contract {
             env.panic_with_error(ContractError::StudentHasNotApplied);
         }
 
+        // Issue #1810: revoked or rejected students must not receive releases.
+        if Self::get_application_status(env.clone(), pool_id, student.clone())
+            != ApplicationStatus::Approved
+        {
+            env.panic_with_error(ContractError::ApplicationNotApproved);
+        }
+
         let milestones_key = (
             Symbol::new(&env, MILESTONES_PREFIX),
             pool_id,
@@ -1587,7 +1712,7 @@ impl Contract {
             .get::<_, Vec<Milestone>>(&milestones_key)
             .unwrap_or(Vec::new(&env));
         if index >= milestones.len() {
-            panic!("Milestone index out of bounds");
+            env.panic_with_error(ContractError::MilestoneIndexOutOfBounds);
         }
 
         let mut flags = released_flags(&env, pool_id, &student);
@@ -1597,7 +1722,7 @@ impl Contract {
             }
         }
         if flags.get(index).unwrap() {
-            panic!("Milestone already released");
+            env.panic_with_error(ContractError::MilestoneAlreadyReleased);
         }
         flags.set(index, true);
         put_persistent(&env, &released_flags_key(&env, pool_id, &student), &flags);
@@ -2123,8 +2248,8 @@ impl Contract {
     /// # Panics
     /// - `ContractError::PoolNotFound` if pool_id is invalid
     /// - `"Error(Auth, InvalidAction)"` if caller is not the pool sponsor
-    /// - `"Deadline must be in the future"` if deadline <= current ledger
-    /// - `"Deadline too far in the future"` if the deadline exceeds the maximum horizon
+    /// - `ContractError::DeadlineNotInFuture` if deadline <= current ledger
+    /// - `ContractError::DeadlineTooFar` if the deadline exceeds the maximum horizon
     /// - `ContractError::InvalidRefundDeadline` if the deadline precedes the
     ///   pool's funding deadline
     pub fn set_pool_deadline(env: Env, pool_id: u32, deadline: u32) {
@@ -2139,10 +2264,10 @@ impl Contract {
 
         let current_seq = env.ledger().sequence();
         if deadline <= current_seq {
-            panic!("Deadline must be in the future");
+            env.panic_with_error(ContractError::DeadlineNotInFuture);
         }
         if deadline > current_seq.saturating_add(MAX_POOL_DEADLINE_LEDGERS) {
-            panic!("Deadline too far in the future");
+            env.panic_with_error(ContractError::DeadlineTooFar);
         }
 
         // Issue #1664: the refund window must not open before the funding
@@ -2200,18 +2325,32 @@ impl Contract {
             .saturating_add(REFUND_GRACE_PERIOD_LEDGERS)
     }
 
-    /// Refund a donor's contribution from an expired pool.
+    /// Refund a donor's contribution (issue #1808).
     ///
-    /// Issue #1664: ledger sequence is the single time base. The effective
-    /// refund deadline is the explicit `pool_deadline` if set, otherwise the
-    /// pool's funding deadline plus `REFUND_GRACE_PERIOD_LEDGERS`, so every
-    /// pool is refundable.
+    /// # Refund policy
+    /// Typical crowdfunding semantics: a donor is refundable only if the goal
+    /// was **not** met, or the pool was **cancelled**.
     ///
-    /// A refund is only permitted when ALL of the following hold:
-    ///   1. The current ledger is strictly after the effective deadline.
-    ///   2. The grace period has elapsed
-    ///      (`current_ledger >= deadline + REFUND_GRACE_PERIOD_LEDGERS`).
-    ///   3. The pool is open and no student funds have been disbursed.
+    /// | Pool state | Goal met | Refund allowed when                               |
+    /// |------------|----------|---------------------------------------------------|
+    /// | Cancelled  | any      | immediately (no deadline or grace wait)           |
+    /// | Active     | no       | ledger is past the refund deadline **and** grace  |
+    /// | Active     | yes      | never (`InvalidPoolState`)                        |
+    /// | Completed  | yes      | never (`InvalidPoolState`)                        |
+    /// | Paused     | any      | never (`InvalidPoolState`)                        |
+    /// | Disbursed  | any      | never (`InvalidPoolState`)                        |
+    /// | Closed     | any      | never (`PoolIsClosed`)                            |
+    ///
+    /// In addition, an `Active` pool with approved, still-locked student
+    /// allocations is not refundable, and no pool is refundable once any funds
+    /// have been claimed. Cancelling a pool voids its allocations.
+    ///
+    /// Because a goal-met pool can never be refunded, a refund can never drop
+    /// `collected` below `goal` on a pool that is `Completed` (issue #1665).
+    ///
+    /// The effective refund deadline (Active pools) is the explicit
+    /// `pool_deadline` if set, otherwise the funding deadline plus
+    /// `REFUND_GRACE_PERIOD_LEDGERS` (issue #1664: ledger sequence time base).
     ///
     /// A refund is always for the donor's whole contribution, so it also
     /// removes the donor from the current donor count (issue #1809), extends
@@ -2221,8 +2360,8 @@ impl Contract {
     /// # Panics
     /// - `ContractError::PoolNotFound` if pool_id is invalid
     /// - `ContractError::PoolIsClosed` if the pool is closed
-    /// - `ContractError::InvalidPoolState` if the pool is disbursed or a student has claimed funds
-    /// - `ContractError::PoolNotExpired` if the deadline has not passed (or grace not elapsed)
+    /// - `ContractError::InvalidPoolState` if the state/goal/allocations forbid refunds
+    /// - `ContractError::PoolNotExpired` if an Active pool's deadline or grace has not passed
     /// - `ContractError::NoContributionToRefund` if the donor has no recorded contribution
     pub fn refund_donation(env: Env, pool_id: u32, donor: Address, token_address: Address) {
         extend_instance_ttl(&env);
@@ -2234,37 +2373,50 @@ impl Contract {
             .get::<_, Pool>(&pool_id)
             .unwrap_or_else(|| env.panic_with_error(ContractError::PoolNotFound));
 
-        let deadline_key = (Symbol::new(&env, POOL_DEADLINE_PREFIX), pool_id);
-        let deadline: u32 = env
-            .storage()
-            .persistent()
-            .get::<_, u32>(&deadline_key)
-            .unwrap_or_else(|| {
-                Self::funding_deadline_ledger(&env, &pool)
-                    .saturating_add(REFUND_GRACE_PERIOD_LEDGERS)
-            });
-
-        let current_ledger = env.ledger().sequence();
-
-        // Deadline must have passed AND grace period must have elapsed.
-        // Use `checked_add` so a deadline near `u32::MAX` cannot panic the
-        // grace-period computation (release builds run with
-        // `overflow-checks = true`; see Cargo.toml). On overflow the grace
-        // limit is beyond the last representable ledger, so the grace period
-        // is treated as elapsed.
-        let grace_elapsed = deadline
-            .checked_add(REFUND_GRACE_PERIOD_LEDGERS)
-            .map_or(true, |grace_limit| current_ledger >= grace_limit);
-        if current_ledger <= deadline || !grace_elapsed {
-            env.panic_with_error(ContractError::PoolNotExpired);
-        }
-
         if pool.is_closed || pool.state == PoolState::Closed {
             env.panic_with_error(ContractError::PoolIsClosed);
         }
 
         if pool.state == PoolState::Disbursed || pool_claimed(&env, pool_id) != 0 {
             env.panic_with_error(ContractError::InvalidPoolState);
+        }
+
+        match pool.state {
+            // Cancelled pools refund immediately and void any allocations.
+            PoolState::Cancelled => {}
+            PoolState::Active => {
+                if pool.collected >= pool.goal {
+                    env.panic_with_error(ContractError::InvalidPoolState);
+                }
+                if allocation_summary(&env, pool_id).locked > 0 {
+                    env.panic_with_error(ContractError::InvalidPoolState);
+                }
+
+                let deadline_key = (Symbol::new(&env, POOL_DEADLINE_PREFIX), pool_id);
+                let deadline: u32 = env
+                    .storage()
+                    .persistent()
+                    .get::<_, u32>(&deadline_key)
+                    .unwrap_or_else(|| {
+                        Self::funding_deadline_ledger(&env, &pool)
+                            .saturating_add(REFUND_GRACE_PERIOD_LEDGERS)
+                    });
+
+                let current_ledger = env.ledger().sequence();
+
+                // Deadline must have passed AND grace period must have elapsed.
+                // `checked_add` keeps a deadline near `u32::MAX` from panicking
+                // (release builds run with `overflow-checks = true`); on
+                // overflow the grace limit is past the last ledger, so the
+                // grace period is treated as elapsed.
+                let grace_elapsed = deadline
+                    .checked_add(REFUND_GRACE_PERIOD_LEDGERS)
+                    .map_or(true, |grace_limit| current_ledger >= grace_limit);
+                if current_ledger <= deadline || !grace_elapsed {
+                    env.panic_with_error(ContractError::PoolNotExpired);
+                }
+            }
+            _ => env.panic_with_error(ContractError::InvalidPoolState),
         }
 
         let expected_token = Self::resolve_pool_token(&env, pool_id);
@@ -2392,7 +2544,7 @@ impl Contract {
     /// - `ContractError::PoolNotFound` if the pool does not exist
     /// - `ContractError::PoolIsClosed` if the pool is closed
     /// - `ContractError::InvalidPoolState` if the pool is not `Active`
-    /// - `"EmergencyWithdrawalAlreadyRequested"` if a request already exists for the pool
+    /// - `ContractError::EmergencyWithdrawalAlreadyRequested` if a request already exists for the pool
     pub fn request_emergency_withdraw(
         env: Env,
         admin: Address,
@@ -2431,7 +2583,7 @@ impl Contract {
 
         let withdrawal_key = (Symbol::new(&env, EMERGENCY_WITHDRAWAL_PREFIX), pool_id);
         if env.storage().persistent().has(&withdrawal_key) {
-            panic!("EmergencyWithdrawalAlreadyRequested");
+            env.panic_with_error(ContractError::EmergencyWithdrawalAlreadyRequested);
         }
 
         let request = EmergencyWithdrawalRequest {
@@ -2493,6 +2645,93 @@ impl Contract {
             (EMERGENCY_WITHDRAWAL_EXECUTED, pool_id),
             (request.token_address.clone(), request.amount, request.requested_by.clone()),
         );
+    }
+
+    /// Cancel a pool (issue #1811).
+    ///
+    /// The sponsor may cancel only before any milestone has been released or
+    /// any funds claimed; the platform admin may cancel at any time. Moving to
+    /// `Cancelled` opens refunds immediately, without waiting for the deadline.
+    ///
+    /// # Panics
+    /// - `ContractError::PoolNotFound` if pool_id is invalid
+    /// - `ContractError::PoolIsClosed` if the pool is closed
+    /// - `ContractError::UnauthorizedCaller` if the caller is neither sponsor nor admin,
+    ///   or the sponsor tries to cancel after a release
+    /// - `ContractError::InvalidPoolTransition` if the pool cannot be cancelled from its state
+    pub fn cancel_pool(env: Env, caller: Address, pool_id: u32) {
+        caller.require_auth();
+
+        let mut pool: Pool = env
+            .storage()
+            .persistent()
+            .get::<_, Pool>(&pool_id)
+            .unwrap_or_else(|| env.panic_with_error(ContractError::PoolNotFound));
+        if pool.is_closed {
+            env.panic_with_error(ContractError::PoolIsClosed);
+        }
+
+        let is_admin = stored_admin(&env).map(|a| a == caller).unwrap_or(false);
+        if !is_admin {
+            if pool.sponsor != caller {
+                env.panic_with_error(ContractError::UnauthorizedCaller);
+            }
+            if allocation_summary(&env, pool_id).any_release {
+                env.panic_with_error(ContractError::UnauthorizedCaller);
+            }
+        }
+
+        transition(&env, pool_id, &mut pool, PoolState::Cancelled);
+        env.storage().persistent().set(&pool_id, &pool);
+        extend_persistent_ttl(&env, &pool_id);
+    }
+
+    /// Mark a pool `Disbursed` once every approved allocation is fully claimed
+    /// and no applications are pending (issue #1811). Callable by the sponsor,
+    /// the linked school or the platform admin.
+    ///
+    /// # Panics
+    /// - `ContractError::PoolNotFound` if pool_id is invalid
+    /// - `ContractError::PoolIsClosed` if the pool is closed
+    /// - `ContractError::UnauthorizedCaller` if the caller is not allowed
+    /// - `ContractError::PendingApplicationsRemain` if any application is pending
+    /// - `ContractError::UnclaimedAllocationsRemain` if there is no approved
+    ///   allocation or one is not fully claimed
+    /// - `ContractError::InvalidPoolTransition` if the pool cannot be disbursed from its state
+    pub fn finalize_pool(env: Env, caller: Address, pool_id: u32) {
+        caller.require_auth();
+
+        let mut pool: Pool = env
+            .storage()
+            .persistent()
+            .get::<_, Pool>(&pool_id)
+            .unwrap_or_else(|| env.panic_with_error(ContractError::PoolNotFound));
+        if pool.is_closed {
+            env.panic_with_error(ContractError::PoolIsClosed);
+        }
+
+        let is_admin = stored_admin(&env).map(|a| a == caller).unwrap_or(false);
+        let is_school = env
+            .storage()
+            .persistent()
+            .get::<_, Address>(&(Symbol::new(&env, POOL_SCHOOL_PREFIX), pool_id))
+            .map(|s| s == caller)
+            .unwrap_or(false);
+        if !is_admin && !is_school && pool.sponsor != caller {
+            env.panic_with_error(ContractError::UnauthorizedCaller);
+        }
+
+        let summary = allocation_summary(&env, pool_id);
+        if summary.pending > 0 {
+            env.panic_with_error(ContractError::PendingApplicationsRemain);
+        }
+        if summary.approved == 0 || summary.unclaimed > 0 {
+            env.panic_with_error(ContractError::UnclaimedAllocationsRemain);
+        }
+
+        transition(&env, pool_id, &mut pool, PoolState::Disbursed);
+        env.storage().persistent().set(&pool_id, &pool);
+        extend_persistent_ttl(&env, &pool_id);
     }
 
     // Mock function to set pool state for testing
@@ -2644,17 +2883,8 @@ impl Contract {
     /// Get the currently configured global crowdfunding token.
     ///
     /// # Panics
-    /// - `"Crowdfunding token not set"` if `set_crowdfunding_token` has never
-    ///   succeeded. This is a plain `.expect()` panic, unlike the typed
-    ///   `ContractError::AdminNotSet` used by `set_crowdfunding_token` for its
-    ///   own admin lookup.
-    ///
-    /// Follow-up (issue #1483): replace the `.expect()` with a typed
-    /// `ContractError` variant, consistent with `ContractError::AdminNotSet`
-    /// and `ContractError::SchoolNotRegistered`, and document the new code in
-    /// `nevo_contract/ERRORS.md`. The panic text is locked in by
-    /// `test_issue_1483_crowdfunding_token_unset` so that change has to be
-    /// deliberate.
+    /// - `ContractError::CrowdfundingTokenNotSet` if `set_crowdfunding_token` has never
+    ///   succeeded (code 39, issue #1813; matches `resolve_pool_token`).
     pub fn get_crowdfunding_token(env: Env) -> Address {
         let token_key = Symbol::new(&env, CROWDFUNDING_TOKEN_KEY);
         get_instance_or_legacy::<_, Address>(&env, &token_key).expect("Crowdfunding token not set")

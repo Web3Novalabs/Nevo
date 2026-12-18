@@ -125,7 +125,7 @@ fn test_get_pool_deadline_reflects_updated_value_immediately() {
 // ── Test 3: Cannot set a deadline in the past ───────────────────────────────
 
 #[test]
-#[should_panic(expected = "Deadline must be in the future")]
+#[should_panic(expected = "Error(Contract, #48)")]
 fn test_cannot_set_deadline_equal_to_current_sequence() {
     let env = Env::default();
     env.mock_all_auths();
@@ -140,7 +140,7 @@ fn test_cannot_set_deadline_equal_to_current_sequence() {
 }
 
 #[test]
-#[should_panic(expected = "Deadline must be in the future")]
+#[should_panic(expected = "Error(Contract, #48)")]
 fn test_cannot_set_deadline_in_the_past() {
     let env = Env::default();
     env.mock_all_auths();
@@ -260,7 +260,7 @@ fn test_set_pool_deadline_accepts_deadline_at_max_horizon_boundary() {
 }
 
 #[test]
-#[should_panic(expected = "Deadline too far in the future")]
+#[should_panic(expected = "Error(Contract, #49)")]
 fn test_set_pool_deadline_rejects_deadline_beyond_max_horizon() {
     let env = Env::default();
     env.mock_all_auths();

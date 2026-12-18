@@ -68,7 +68,7 @@ fn pending_request(
 
 // (1) A second request while one is pending is rejected.
 #[test]
-#[should_panic(expected = "EmergencyWithdrawalAlreadyRequested")]
+#[should_panic(expected = "Error(Contract, #53)")]
 fn test_second_request_while_pending_is_rejected() {
     let env = Env::default();
     let s = setup(&env);

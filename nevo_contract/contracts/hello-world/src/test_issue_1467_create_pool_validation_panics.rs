@@ -23,14 +23,14 @@ fn create_pool_with(env: &Env, title: &str, description: &str) -> u32 {
 }
 
 #[test]
-#[should_panic(expected = "Description cannot be empty")]
+#[should_panic(expected = "Error(Contract, #40)")]
 fn test_create_pool_empty_description_panics_with_raw_string() {
     let env = Env::default();
     create_pool_with(&env, "Valid title", "");
 }
 
 #[test]
-#[should_panic(expected = "Description exceeds maximum length")]
+#[should_panic(expected = "Error(Contract, #41)")]
 fn test_create_pool_too_long_description_panics_with_raw_string() {
     let env = Env::default();
     let description = "a".repeat(MAX_DESCRIPTION_LENGTH + 1);

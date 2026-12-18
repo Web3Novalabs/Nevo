@@ -45,7 +45,7 @@ pub(crate) fn setup_approved_application(
 }
 
 #[test]
-#[should_panic(expected = "Milestones required")]
+#[should_panic(expected = "Error(Contract, #50)")]
 fn test_setup_milestones_empty_list_panics() {
     let env = Env::default();
     env.mock_all_auths();

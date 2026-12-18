@@ -413,7 +413,7 @@ only the typed `ApplicationStatus` enum and enforces the state machine above.
 
 ## Error Handling
 
-All contract errors are defined in `ContractError` enum with numeric codes:
+All contract errors are defined in `ContractError` enum with numeric codes. The table below shows the first codes only; see [ERRORS.md](ERRORS.md) for the full, authoritative list (codes are append-only):
 
 | Code | Error | Description |
 |------|-------|-------------|
