@@ -12,19 +12,17 @@ import { useNotificationCenter } from '@/components/NotificationCenter';
 import { usePoolsStore } from '@/src/store/poolsStore';
 import type { Pool } from '@/src/store/poolsStore';
 import { useWalletStore } from '@/src/store/walletStore';
-import { closePool, submitSignedXdr, withdrawPool } from '@/lib/api-client';
-import { signTransaction } from '@/lib/stellar';
-import { NETWORK_PASSPHRASE } from '@/lib/env';
 import {
   closePool,
   submitSignedXdr,
   withdrawPool,
-  getPoolComments,
+  fetchComments,
   createPoolComment,
   updatePoolComment,
   deletePoolComment,
 } from '@/lib/api-client';
-import { signTransaction } from '@stellar/freighter-api';
+import { signTransaction } from '@/lib/stellar';
+import { NETWORK_PASSPHRASE } from '@/lib/env';
 
 // Testnet XLM native contract address (same as api-client)
 const TESTNET_XLM_CONTRACT =
@@ -49,37 +47,40 @@ interface Contributor {
 
 interface Comment {
   id: string;
-  poolId: string;
-  authorAddress: string;
-  text: string;
-  createdAt: string;
+  poolId?: string;
+  authorAddress: string | null;
+  text: string | null;
+  createdAt?: string;
   updatedAt?: string;
   parentId: string | null;
   replies: Comment[];
+  deleted?: boolean;
 }
 
 interface ApiComment {
   id: string;
-  poolId: string;
-  authorWallet: string;
-  text: string;
-  parentId: string | null;
-  createdAt: string;
+  poolId?: string | number;
+  authorWallet: string | null;
+  text: string | null;
+  parentId?: string | null;
+  createdAt?: string;
   updatedAt?: string | null;
   deletedAt?: string | null;
+  deleted?: boolean;
   replies?: ApiComment[];
 }
 
 function mapApiComment(raw: ApiComment): Comment {
   return {
     id: String(raw.id),
-    poolId: String(raw.poolId),
+    poolId: raw.poolId == null ? undefined : String(raw.poolId),
     authorAddress: raw.authorWallet,
     text: raw.text,
     createdAt: raw.createdAt,
     updatedAt: raw.updatedAt ?? undefined,
     parentId: raw.parentId ?? null,
     replies: (raw.replies ?? []).map(mapApiComment),
+    deleted: raw.deleted === true || raw.deletedAt != null,
   };
 }
 
@@ -99,7 +100,6 @@ function PoolDetailPageContent() {
   const [contributors, setContributors] = useState<Contributor[]>([]);
   const [comments, setComments] = useState<Comment[]>([]);
   const [commentsLoading, setCommentsLoading] = useState(true);
-  const [commentsLoading, setCommentsLoading] = useState(false);
   const [donateOpen, setDonateOpen] = useState(false);
   const [isClosing, setIsClosing] = useState(false);
   const [withdrawStep, setWithdrawStep] = useState<WithdrawStep>('idle');
@@ -198,16 +198,16 @@ function PoolDetailPageContent() {
     const loadComments = async () => {
       setCommentsLoading(true);
       try {
-        const data = await getPoolComments(id);
-        if (!cancelled) setComments(data);
-        const { comments: raw } = await getPoolComments(id);
-        if (!cancelled) {
-          setComments(mapApiComments(raw as ApiComment[]));
-        }
+        const { data } = await fetchComments(id);
+        if (!cancelled) setComments(mapApiComments(data as ApiComment[]));
       } catch (err) {
         if (!cancelled) {
           console.error(err);
-          toast('Failed to load comments', 'error');
+          notify({
+            type: 'error',
+            title: 'Failed to load comments',
+            message: parseApiError(err),
+          });
         }
       } finally {
         if (!cancelled) setCommentsLoading(false);
@@ -217,7 +217,7 @@ function PoolDetailPageContent() {
     return () => {
       cancelled = true;
     };
-  }, [id]);
+  }, [id, notify]);
 
   if (loading) {
     return <PoolDetailSkeleton />;
@@ -503,7 +503,15 @@ function PoolDetailPageContent() {
             <h2 id="comments-heading" className="mb-4 text-lg font-semibold">
               Discussion
               <span className="ml-2 text-sm font-normal text-[var(--color-text-muted)]">
-                ({comments.reduce((sum, c) => sum + 1 + c.replies.length, 0)})
+                (
+                {comments.reduce(
+                  (sum, comment) =>
+                    sum +
+                    (comment.deleted ? 0 : 1) +
+                    comment.replies.filter((reply) => !reply.deleted).length,
+                  0
+                )}
+                )
               </span>
             </h2>
             <CommentsSection
@@ -724,6 +732,8 @@ function CommentsSection({
   currentUserAddress,
   loading = false,
 }: CommentsSectionProps) {
+  const { notify } = useNotificationCenter();
+
   async function handleAddComment(text: string) {
     if (!currentUserAddress) return;
     const optimisticId = `optimistic-${crypto.randomUUID()}`;
@@ -739,20 +749,20 @@ function CommentsSection({
     setComments((prev) => [newComment, ...prev]);
     try {
       const saved = await createPoolComment(poolId, { text });
+      const mapped = mapApiComment(saved as ApiComment);
       setComments((prev) =>
-        prev.map((c) => (c.id === optimisticId ? { ...saved, replies: [] } : c))
+        prev.map((c) =>
+          c.id === optimisticId ? { ...mapped, replies: [] } : c
+        )
       );
     } catch (err) {
       console.error(err);
       setComments((prev) => prev.filter((c) => c.id !== optimisticId));
-      toast('Failed to post comment', 'error');
-    try {
-      const { comment } = await createPoolComment(poolId, { text });
-      const mapped = mapApiComment(comment as ApiComment);
-      setComments((prev) => [mapped, ...prev]);
-    } catch (err) {
-      console.error(err);
-      toast(parseApiError(err), 'error');
+      notify({
+        type: 'error',
+        title: 'Failed to post comment',
+        message: parseApiError(err),
+      });
     }
   }
 
@@ -775,28 +785,36 @@ function CommentsSection({
     );
     try {
       const saved = await createPoolComment(poolId, { text, parentId });
+      const mapped = mapApiComment(saved as ApiComment);
       setComments((prev) =>
         prev.map((c) =>
           c.id === parentId
             ? {
                 ...c,
-                replies: c.replies.map((r) =>
-                  r.id === optimisticId ? { ...saved, replies: [] } : r
+                replies: c.replies.map((reply) =>
+                  reply.id === optimisticId ? { ...mapped, replies: [] } : reply
                 ),
               }
-    try {
-      const { comment } = await createPoolComment(poolId, { text, parentId });
-      const mapped = mapApiComment(comment as ApiComment);
-      setComments((prev) =>
-        prev.map((c) =>
-          c.id === parentId
-            ? { ...c, replies: [...c.replies, mapped] }
             : c
         )
       );
     } catch (err) {
       console.error(err);
-      toast(parseApiError(err), 'error');
+      setComments((prev) =>
+        prev.map((c) =>
+          c.id === parentId
+            ? {
+                ...c,
+                replies: c.replies.filter((reply) => reply.id !== optimisticId),
+              }
+            : c
+        )
+      );
+      notify({
+        type: 'error',
+        title: 'Failed to post reply',
+        message: parseApiError(err),
+      });
     }
   }
 
@@ -815,8 +833,8 @@ function CommentsSection({
           c.id === parentId
             ? {
                 ...c,
-                replies: c.replies.map((r) =>
-                  r.id === id ? { ...r, text, updatedAt } : r
+                replies: c.replies.map((reply) =>
+                  reply.id === id ? { ...reply, text, updatedAt } : reply
                 ),
               }
             : c
@@ -826,37 +844,17 @@ function CommentsSection({
       setComments((prev) =>
         prev.map((c) => (c.id === id ? { ...c, text, updatedAt } : c))
       );
-    try {
-      const { comment } = await updatePoolComment(poolId, id, { text });
-      const updatedAt = (comment as ApiComment).updatedAt ?? new Date().toISOString();
-      if (isReply && parentId) {
-        setComments((prev) =>
-          prev.map((c) =>
-            c.id === parentId
-              ? {
-                  ...c,
-                  replies: c.replies.map((r) =>
-                    r.id === id ? { ...r, text, updatedAt } : r
-                  ),
-                }
-              : c
-          )
-        );
-      } else {
-        setComments((prev) =>
-          prev.map((c) => (c.id === id ? { ...c, text, updatedAt } : c))
-        );
-      }
-    } catch (err) {
-      console.error(err);
-      toast(parseApiError(err), 'error');
     }
     try {
       await updatePoolComment(poolId, id, { text });
     } catch (err) {
       console.error(err);
       setComments(previous);
-      toast('Failed to update comment', 'error');
+      notify({
+        type: 'error',
+        title: 'Failed to update comment',
+        message: parseApiError(err),
+      });
     }
   }
 
@@ -876,30 +874,31 @@ function CommentsSection({
         )
       );
     } else {
-      setComments((prev) => prev.filter((c) => c.id !== id));
-    try {
-      await deletePoolComment(poolId, id);
-      if (isReply && parentId) {
-        setComments((prev) =>
-          prev.map((c) =>
-            c.id === parentId
-              ? { ...c, replies: c.replies.filter((r) => r.id !== id) }
-              : c
-          )
-        );
-      } else {
-        setComments((prev) => prev.filter((c) => c.id !== id));
-      }
-    } catch (err) {
-      console.error(err);
-      toast(parseApiError(err), 'error');
+      setComments((prev) =>
+        prev.flatMap((comment) => {
+          if (comment.id !== id) return [comment];
+          if (comment.replies.length === 0) return [];
+          return [
+            {
+              ...comment,
+              authorAddress: null,
+              text: null,
+              deleted: true,
+            },
+          ];
+        })
+      );
     }
     try {
       await deletePoolComment(poolId, id);
     } catch (err) {
       console.error(err);
       setComments(previous);
-      toast('Failed to delete comment', 'error');
+      notify({
+        type: 'error',
+        title: 'Failed to delete comment',
+        message: parseApiError(err),
+      });
     }
   }
 
@@ -976,9 +975,8 @@ function CommentForm({
     e.preventDefault();
     const trimmed = text.trim();
     if (!trimmed) return;
-    void onSubmit(trimmed);
-    setText('');
     await onSubmit(trimmed);
+    setText('');
   }
 
   if (!currentUserAddress) {
@@ -1060,64 +1058,80 @@ function CommentItem({
 }: CommentItemProps) {
   const [showReplyForm, setShowReplyForm] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
+  const isDeleted = comment.deleted === true;
   const isOwn =
-    currentUserAddress !== null && currentUserAddress === comment.authorAddress;
-  const shortAddress = `${comment.authorAddress.slice(0, 6)}…${comment.authorAddress.slice(-4)}`;
+    !isDeleted &&
+    comment.authorAddress !== null &&
+    currentUserAddress !== null &&
+    currentUserAddress === comment.authorAddress;
+  const shortAddress = comment.authorAddress
+    ? `${comment.authorAddress.slice(0, 6)}…${comment.authorAddress.slice(-4)}`
+    : null;
 
   return (
     <li
       className={`rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4 ${isReply ? 'ml-6 border-l-2 border-l-brand-200' : ''}`}
     >
-      <div className="flex items-start justify-between gap-2">
-        <div className="flex flex-col gap-0.5">
-          <span
-            className="font-mono text-xs font-medium text-brand-600"
-            title={comment.authorAddress}
-          >
-            {shortAddress}
-          </span>
-          <time
-            dateTime={comment.createdAt}
-            className="text-xs text-[var(--color-text-muted)]"
-          >
-            {formatCommentDate(comment.createdAt)}
-            {comment.updatedAt && <span className="ml-1 italic">(edited)</span>}
-          </time>
-        </div>
-        {isOwn && (
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setIsEditing(true)}
-              className="text-xs text-[var(--color-text-muted)] hover:text-brand-600 transition-colors"
-              aria-label="Edit comment"
-            >
-              Edit
-            </button>
-            <button
-              type="button"
-              onClick={() => void onDelete()}
-              className="text-xs text-[var(--color-text-muted)] hover:text-red-600 transition-colors"
-              aria-label="Delete comment"
-            >
-              Delete
-            </button>
+      {!isDeleted && (
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex flex-col gap-0.5">
+            {shortAddress && (
+              <span
+                className="font-mono text-xs font-medium text-brand-600"
+                title={comment.authorAddress ?? undefined}
+              >
+                {shortAddress}
+              </span>
+            )}
+            {comment.createdAt && (
+              <time
+                dateTime={comment.createdAt}
+                className="text-xs text-[var(--color-text-muted)]"
+              >
+                {formatCommentDate(comment.createdAt)}
+                {comment.updatedAt && (
+                  <span className="ml-1 italic">(edited)</span>
+                )}
+              </time>
+            )}
           </div>
-        )}
-      </div>
+          {isOwn && (
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setIsEditing(true)}
+                className="text-xs text-[var(--color-text-muted)] hover:text-brand-600 transition-colors"
+                aria-label="Edit comment"
+              >
+                Edit
+              </button>
+              <button
+                type="button"
+                onClick={() => void onDelete()}
+                className="text-xs text-[var(--color-text-muted)] hover:text-red-600 transition-colors"
+                aria-label="Delete comment"
+              >
+                Delete
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
-      {isEditing ? (
+      {isDeleted ? (
+        <p className="mt-2 text-sm italic text-[var(--color-text-muted)]">
+          [comment deleted]
+        </p>
+      ) : isEditing ? (
         <div className="mt-2">
           <CommentForm
-            onSubmit={(text) => {
-              void onEdit(text);
             onSubmit={async (text) => {
               await onEdit(text);
               setIsEditing(false);
             }}
             currentUserAddress={currentUserAddress}
             placeholder="Edit your comment…"
-            initialValue={comment.text}
+            initialValue={comment.text ?? ''}
             onCancel={() => setIsEditing(false)}
             submitLabel="Save"
           />
@@ -1128,31 +1142,33 @@ function CommentItem({
 
       {!isReply && (
         <div className="mt-3">
-          <button
-            type="button"
-            onClick={() => setShowReplyForm((v) => !v)}
-            className="text-xs text-[var(--color-text-muted)] hover:text-brand-600 transition-colors"
-          >
-            {showReplyForm
-              ? 'Cancel reply'
-              : `Reply${comment.replies.length > 0 ? ` (${comment.replies.length})` : ''}`}
-          </button>
+          {!isDeleted && (
+            <>
+              <button
+                type="button"
+                onClick={() => setShowReplyForm((v) => !v)}
+                className="text-xs text-[var(--color-text-muted)] hover:text-brand-600 transition-colors"
+              >
+                {showReplyForm
+                  ? 'Cancel reply'
+                  : `Reply${comment.replies.length > 0 ? ` (${comment.replies.length})` : ''}`}
+              </button>
 
-          {showReplyForm && (
-            <div className="mt-3">
-              <CommentForm
-                onSubmit={(text) => {
-                  void onReply(text);
-                onSubmit={async (text) => {
-                  await onReply(text);
-                  setShowReplyForm(false);
-                }}
-                currentUserAddress={currentUserAddress}
-                placeholder="Write a reply…"
-                onCancel={() => setShowReplyForm(false)}
-                submitLabel="Reply"
-              />
-            </div>
+              {showReplyForm && (
+                <div className="mt-3">
+                  <CommentForm
+                    onSubmit={async (text) => {
+                      await onReply(text);
+                      setShowReplyForm(false);
+                    }}
+                    currentUserAddress={currentUserAddress}
+                    placeholder="Write a reply…"
+                    onCancel={() => setShowReplyForm(false)}
+                    submitLabel="Reply"
+                  />
+                </div>
+              )}
+            </>
           )}
 
           {comment.replies.length > 0 && (
@@ -1179,7 +1195,10 @@ function CommentItem({
 }
 
 function parseApiError(err: unknown): string {
-  const error = err as { response?: { data?: { message?: string } }; message?: string };
+  const error = err as {
+    response?: { data?: { message?: string } };
+    message?: string;
+  };
   return (
     error?.response?.data?.message ||
     error?.message ||

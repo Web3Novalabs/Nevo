@@ -48,7 +48,11 @@ export class CommentsController {
   @ApiParam({ name: 'id', description: 'Pool ID', type: String })
   @ApiQuery({ name: 'page', required: false, type: String })
   @ApiQuery({ name: 'limit', required: false, type: Number })
-  @ApiResponse({ status: 200, description: 'Paginated threaded comments' })
+  @ApiResponse({
+    status: 200,
+    description:
+      'Paginated threaded comments. total counts live top-level comments; totalWithReplies counts all live comments, including replies. Deleted placeholders are excluded from both.',
+  })
   @ApiResponse({ status: 404, description: 'Pool not found' })
   async findAll(
     @Param('id', ParseUUIDPipe) poolId: string,
@@ -89,11 +93,17 @@ export class CommentsController {
   @ApiResponse({ status: 403, description: 'Forbidden' })
   @ApiResponse({ status: 404, description: 'Comment not found' })
   async update(
+    @Param('id', ParseUUIDPipe) poolId: string,
     @Param('commentId', ParseUUIDPipe) commentId: string,
     @Body() dto: UpdateCommentDto,
     @Req() req: AuthenticatedRequest,
   ) {
-    return this.commentsService.update(commentId, req.user.publicKey, dto);
+    return this.commentsService.update(
+      poolId,
+      commentId,
+      req.user.publicKey,
+      dto,
+    );
   }
 
   @Delete(':commentId')
@@ -108,9 +118,10 @@ export class CommentsController {
   @ApiResponse({ status: 403, description: 'Forbidden' })
   @ApiResponse({ status: 404, description: 'Comment not found' })
   async remove(
+    @Param('id', ParseUUIDPipe) poolId: string,
     @Param('commentId', ParseUUIDPipe) commentId: string,
     @Req() req: AuthenticatedRequest,
   ) {
-    await this.commentsService.remove(commentId, req.user.publicKey);
+    await this.commentsService.remove(poolId, commentId, req.user.publicKey);
   }
 }
