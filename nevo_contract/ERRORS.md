@@ -21,32 +21,51 @@ These errors are encoded as numeric codes and returned via `env.panic_with_error
 
 | Code | Variant | HTTP Analogy | Description |
 |------|---------|--------------|-------------|
-| 1 | `PoolNotFound` | 404 | Attempted operation on a non-existent pool ID |
-| 2 | `InvalidPoolState` | 422 | Operation not allowed in current pool state (e.g., donations to non-Active pool) |
+| 1 | `PoolNotFound` | 404 | Operation on a pool ID that does not exist |
+| 2 | `InvalidPoolState` | 422 | Operation not allowed in the pool's current state (e.g. donating to a non-Active pool) |
 | 3 | `UnauthorizedAdmin` | 403 | Caller is not the registered platform administrator |
-| 4 | `PoolIsClosed` | 410 | Operation rejected because pool is permanently closed |
-| 5 | `DuplicateApplication` | 409 | Student attempted to apply twice to the same pool |
-| 6 | `StudentHasNotApplied` | 404 | Operation requires existing application, but student has not applied |
-| 7 | `OnlyLinkedSchoolCanApprove` | 403 | Non-linked school attempted to approve applications for this pool |
-| 8 | `PoolNotDisbursedOrRefunded` | 422 | Pool must reach Disbursed or Cancelled state before closing |
-| 9 | `AdminNotSet` | 503 | No admin has been configured; call `set_admin()` first |
-| 10 | `NoUnclaimedFees` | 404 | No accumulated protocol fees available to claim |
-| 11 | `InvalidFee` | 400 | Fee value is invalid (negative or invalid type) |
-| 12 | `PoolNotExpired` | 422 | Pool deadline has not passed or grace period hasn't elapsed |
+| 4 | `PoolIsClosed` | 410 | Operation rejected because the pool is permanently closed |
+| 5 | `DuplicateApplication` | 409 | Student already applied to this pool |
+| 6 | `StudentHasNotApplied` | 404 | Operation requires an application, but the student has not applied |
+| 7 | `OnlyLinkedSchoolCanApprove` | 403 | Caller is not the school linked to this pool |
+| 8 | `PoolNotDisbursedOrRefunded` | 422 | Pool must be Disbursed or Cancelled before it can be closed |
+| 9 | `AdminNotSet` | 409 | No platform administrator has been configured |
+| 10 | `NoUnclaimedFees` | 404 | No accumulated protocol fees to claim |
+| 11 | `InvalidFee` | 400 | Fee value is invalid (e.g. negative) |
+| 12 | `PoolNotExpired` | 422 | Pool deadline (or its refund grace period) has not passed |
 | 13 | `NoContributionToRefund` | 404 | Donor has no recorded contribution to refund |
-| 14 | `SchoolNotRegistered` | 404 | School address is not registered in the system |
-| 15 | `PoolAlreadyClosed` | 409 | Attempted to close a pool that is already closed |
-| 20 | `InvalidClaimAmount` | 400 | Claim amount is zero or negative |
-| 21 | `ApplicationStatusNotFound` | 404 | Student has no application status record for this pool; student must apply first |
-| 22 | `ApplicationNotApproved` | 403 | Application status is not "Approved"; school must approve before claiming |
-| 23 | `OverdrawAttempt` | 422 | Claim would exceed the pool's collected funds |
-| 24 | `ApplicationStatusNotFound` | 404 | Reserved alias — see note below; use code 21 |
-| 26 | `EmergencyWithdrawalNotRequested` | 404 | No pending emergency withdrawal request exists for this pool |
-| 27 | `EmergencyWithdrawalAlreadyRequested` | 409 | An emergency withdrawal request is already pending for this pool |
-| 28 | `TokenTransferFailed` | 502 | Token transfer between contract and account failed |
-| 29 | `InvalidTokenAddress` | 400 | Provided token address is invalid or not a valid contract address |
+| 14 | `SchoolNotRegistered` | 404 | School address is not registered |
+| 15 | `PoolHasNoLinkedSchool` | 422 | Pool has no linked school |
+| 16 | `PoolAlreadyClosed` | 409 | Pool is already closed |
+| 17 | `InvalidPoolName` | 400 | Pool title is empty |
+| 18 | `InvalidPoolTarget` | 400 | Pool goal is zero or negative |
+| 19 | `InvalidPoolDeadline` | 400 | Pool application deadline is zero |
+| 20 | `CampaignExpired` | 410 | Campaign deadline has passed |
+| 21 | `EmergencyWithdrawalNotRequested` | 404 | No pending emergency withdrawal request exists for this pool |
+| 22 | `GracePeriodNotElapsed` | 425 | Emergency withdrawal grace period has not elapsed |
+| 23 | `InvalidClaimAmount` | 400 | Claim amount is zero or negative |
+| 24 | `ApplicationStatusNotFound` | 404 | Student has no application status record for this pool |
+| 25 | `ApplicationNotApproved` | 403 | Application is not Approved |
+| 26 | `OverdrawAttempt` | 422 | Claim would exceed the funds available to the application or pool |
+| 27 | `InvalidAmount` | 400 | Amount is zero or negative (donations and emergency withdrawal requests) |
+| 28 | `TokenTransferFailed` | 502 | Token transfer between the contract and an account failed |
+| 29 | `InvalidTokenAddress` | 400 | Token address is invalid |
+| 30 | `InvalidStatusTransition` | 422 | Pool state transition is not allowed |
+| 31 | `InvalidRefundDeadline` | 400 | Refund deadline is earlier than the funding deadline |
+| 32 | `MilestonesNotReleased` | 422 | Milestones have not all been released |
+| 33 | `PoolHasUnrefundedFunds` | 422 | Pool still holds funds that have not been refunded |
+| 34 | `AmountOverflow` | 422 | A checked arithmetic operation on an amount or counter would overflow |
+| 35 | `MilestoneTotalMismatch` | 422 | Milestone amounts do not sum to the application's approved amount (or it is not set) |
+| 36 | `LockedFundsOverflow` | 422 | Sum of locked funds overflowed |
+| 37 | `Insolvency` | 422 | Contract balance cannot cover recorded obligations |
+| 38 | `NoSurplusToWithdraw` | 404 | No unallocated surplus to withdraw |
+| 39 | `CrowdfundingTokenNotSet` | 409 | No crowdfunding token has been configured (`set_crowdfunding_token`) |
+| 40 | `TitleTooLong` | 400 | Pool title is longer than `MAX_TITLE_LENGTH` (256 bytes) — issue #1814 |
+| 41 | `ApplicationDataTooLong` | 400 | Application data is longer than `MAX_APPLICATION_DATA_LENGTH` (1024 bytes) — issue #1814 |
 
-> **Note on codes 24 and 26/27:** `TokenTransferFailed` and `InvalidTokenAddress` previously reused codes 21 and 24, which caused a Rust `E0081` duplicate-discriminant compile error. They now use the next free codes, 28 and 29. If you have persisted or hard-coded the old values, migrate: `TokenTransferFailed` 21 → 28, `InvalidTokenAddress` 24 → 29. Code 24 is no longer emitted by the contract.
+> The table above is the full set of codes in `ContractError`. Codes 32 and 33 are declared after 34 and 35 in the source; the numbers are what matter.
+
+> **Note on codes 24, 28 and 29:** `TokenTransferFailed` and `InvalidTokenAddress` previously reused codes 21 and 24, which caused a Rust `E0081` duplicate-discriminant compile error. They now use the next free codes, 28 and 29. If you have persisted or hard-coded the old values, migrate: `TokenTransferFailed` 21 → 28, `InvalidTokenAddress` 24 → 29. Code 24 is no longer emitted by the contract.
 
 ### Functions by Error
 
@@ -544,4 +563,4 @@ See the Contributing Guide for details.
 |---------|------|---------|
 | 1.0.0 | July 29, 2026 | Initial error catalogue creation |
 | 1.0.1 | — | Fixed duplicate discriminants: `TokenTransferFailed` moved 21 → 28, `InvalidTokenAddress` moved 24 → 29 (issue #1639). Documented codes 26, 27, 28, 29. |
-
+| 1.0.2 | — | Regenerated the error table from `ContractError`; added codes 39 (`CrowdfundingTokenNotSet`, previously a duplicate of 36), 40 (`TitleTooLong`) and 41 (`ApplicationDataTooLong`) (issue #1814). |

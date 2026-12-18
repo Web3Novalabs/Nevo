@@ -164,6 +164,9 @@ jobs:
           key: ${{ runner.os }}-cargo-${{ hashFiles('nevo_contract/Cargo.lock') }}
           restore-keys: ${{ runner.os }}-cargo-
 
+      - name: Check every test file is declared as a module
+        run: bash scripts/check_test_modules.sh
+
       - name: Build contract
         run: cargo build --release --target wasm32v1-none
 

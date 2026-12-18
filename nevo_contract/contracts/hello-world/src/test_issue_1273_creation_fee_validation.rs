@@ -81,7 +81,7 @@ fn test_negative_fee_try_fails_with_invalid_fee() {
 
     assert_eq!(
         res,
-        Err(Ok(ContractError::InvalidFee)),
+        Err(Ok(crate::test_support::contract_err(ContractError::InvalidFee))),
         "Negative fee must return ContractError::InvalidFee"
     );
 }
@@ -102,7 +102,7 @@ fn test_non_admin_authorization_fails() {
     let res = client.try_set_creation_fee(&non_admin, &100_000_000i128);
     assert_eq!(
         res,
-        Err(Ok(ContractError::UnauthorizedAdmin)),
+        Err(Ok(crate::test_support::contract_err(ContractError::UnauthorizedAdmin))),
         "Non-admin call must return ContractError::UnauthorizedAdmin"
     );
 }
@@ -121,11 +121,7 @@ fn test_fee_update_emits_event() {
     client.set_admin(&admin);
     client.set_creation_fee(&admin, &fee);
 
-    let events = env.events().all();
-    let contract_events = events
-        .iter()
-        .filter(|(contract, _topics, _data)| *contract == contract_id)
-        .count();
+    let contract_events = crate::test_support::event_count(&env, &contract_id);
 
     assert!(
         contract_events > 0,
