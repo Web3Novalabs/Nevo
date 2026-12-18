@@ -19,7 +19,7 @@ import {
   closePool,
   submitSignedXdr,
   withdrawPool,
-  getPoolComments,
+  fetchPoolComments,
   createPoolComment,
   updatePoolComment,
   deletePoolComment,
@@ -198,11 +198,9 @@ function PoolDetailPageContent() {
     const loadComments = async () => {
       setCommentsLoading(true);
       try {
-        const data = await getPoolComments(id);
-        if (!cancelled) setComments(data);
-        const { comments: raw } = await getPoolComments(id);
+        const raw = await fetchPoolComments(id);
         if (!cancelled) {
-          setComments(mapApiComments(raw as ApiComment[]));
+          setComments(mapApiComments(raw as unknown as ApiComment[]));
         }
       } catch (err) {
         if (!cancelled) {
@@ -739,19 +737,13 @@ function CommentsSection({
     setComments((prev) => [newComment, ...prev]);
     try {
       const saved = await createPoolComment(poolId, { text });
+      const mapped = mapApiComment(saved as unknown as ApiComment);
       setComments((prev) =>
-        prev.map((c) => (c.id === optimisticId ? { ...saved, replies: [] } : c))
+        prev.map((c) => (c.id === optimisticId ? mapped : c))
       );
     } catch (err) {
       console.error(err);
       setComments((prev) => prev.filter((c) => c.id !== optimisticId));
-      toast('Failed to post comment', 'error');
-    try {
-      const { comment } = await createPoolComment(poolId, { text });
-      const mapped = mapApiComment(comment as ApiComment);
-      setComments((prev) => [mapped, ...prev]);
-    } catch (err) {
-      console.error(err);
       toast(parseApiError(err), 'error');
     }
   }
@@ -775,27 +767,28 @@ function CommentsSection({
     );
     try {
       const saved = await createPoolComment(poolId, { text, parentId });
+      const mapped = mapApiComment(saved as unknown as ApiComment);
       setComments((prev) =>
         prev.map((c) =>
           c.id === parentId
             ? {
                 ...c,
                 replies: c.replies.map((r) =>
-                  r.id === optimisticId ? { ...saved, replies: [] } : r
+                  r.id === optimisticId ? mapped : r
                 ),
               }
-    try {
-      const { comment } = await createPoolComment(poolId, { text, parentId });
-      const mapped = mapApiComment(comment as ApiComment);
-      setComments((prev) =>
-        prev.map((c) =>
-          c.id === parentId
-            ? { ...c, replies: [...c.replies, mapped] }
             : c
         )
       );
     } catch (err) {
       console.error(err);
+      setComments((prev) =>
+        prev.map((c) =>
+          c.id === parentId
+            ? { ...c, replies: c.replies.filter((r) => r.id !== optimisticId) }
+            : c
+        )
+      );
       toast(parseApiError(err), 'error');
     }
   }
@@ -826,37 +819,13 @@ function CommentsSection({
       setComments((prev) =>
         prev.map((c) => (c.id === id ? { ...c, text, updatedAt } : c))
       );
-    try {
-      const { comment } = await updatePoolComment(poolId, id, { text });
-      const updatedAt = (comment as ApiComment).updatedAt ?? new Date().toISOString();
-      if (isReply && parentId) {
-        setComments((prev) =>
-          prev.map((c) =>
-            c.id === parentId
-              ? {
-                  ...c,
-                  replies: c.replies.map((r) =>
-                    r.id === id ? { ...r, text, updatedAt } : r
-                  ),
-                }
-              : c
-          )
-        );
-      } else {
-        setComments((prev) =>
-          prev.map((c) => (c.id === id ? { ...c, text, updatedAt } : c))
-        );
-      }
-    } catch (err) {
-      console.error(err);
-      toast(parseApiError(err), 'error');
     }
     try {
       await updatePoolComment(poolId, id, { text });
     } catch (err) {
       console.error(err);
       setComments(previous);
-      toast('Failed to update comment', 'error');
+      toast(parseApiError(err), 'error');
     }
   }
 
@@ -877,29 +846,13 @@ function CommentsSection({
       );
     } else {
       setComments((prev) => prev.filter((c) => c.id !== id));
-    try {
-      await deletePoolComment(poolId, id);
-      if (isReply && parentId) {
-        setComments((prev) =>
-          prev.map((c) =>
-            c.id === parentId
-              ? { ...c, replies: c.replies.filter((r) => r.id !== id) }
-              : c
-          )
-        );
-      } else {
-        setComments((prev) => prev.filter((c) => c.id !== id));
-      }
-    } catch (err) {
-      console.error(err);
-      toast(parseApiError(err), 'error');
     }
     try {
       await deletePoolComment(poolId, id);
     } catch (err) {
       console.error(err);
       setComments(previous);
-      toast('Failed to delete comment', 'error');
+      toast(parseApiError(err), 'error');
     }
   }
 
@@ -1109,8 +1062,6 @@ function CommentItem({
       {isEditing ? (
         <div className="mt-2">
           <CommentForm
-            onSubmit={(text) => {
-              void onEdit(text);
             onSubmit={async (text) => {
               await onEdit(text);
               setIsEditing(false);
@@ -1141,8 +1092,6 @@ function CommentItem({
           {showReplyForm && (
             <div className="mt-3">
               <CommentForm
-                onSubmit={(text) => {
-                  void onReply(text);
                 onSubmit={async (text) => {
                   await onReply(text);
                   setShowReplyForm(false);
