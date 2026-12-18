@@ -59,6 +59,13 @@ async function bootstrap() {
   app.enableCors({
     origin: corsOrigins ? corsOrigins.split(',') : [],
     allowedHeaders: ['Content-Type', 'Authorization'],
+    exposedHeaders: [
+      'Retry-After',
+      'X-Request-Id',
+      'X-RateLimit-Limit',
+      'X-RateLimit-Remaining',
+      'X-RateLimit-Reset',
+    ],
   });
   //global validation pipe to validate incoming requests
   app.useGlobalPipes(
