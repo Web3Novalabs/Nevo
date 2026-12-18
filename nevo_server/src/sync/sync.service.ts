@@ -555,17 +555,11 @@ export class SyncService implements OnModuleInit {
       return;
     }
 
-    if (await this.isTxDuplicate(event.txHash)) {
-      return;
-    }
-
     const contractPoolId = event.topic[1];
     const donorWallet = event.value[0];
     const amount = event.value[1];
 
-    await this.poolsService.decrementRaised(contractPoolId, amount);
-
-    await this.donationsService.markRefunded({
+    await this.donationsService.recordRefund({
       poolId: contractPoolId,
       donorWallet,
       amount,
