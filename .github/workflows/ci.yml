@@ -1,5 +1,8 @@
 name: CI
 on: [push, pull_request]
+env:
+  # soroban-sdk 28 requires stellar-cli >= 25.2.0; keep in sync with AGENTS.md.
+  STELLAR_CLI_VERSION: "25.2.0"
 jobs:
   # TODO(#1739): Run Jest and Playwright here with mocked API and wallet.
   build:
@@ -29,6 +32,7 @@ jobs:
 
       - name: Check react / react-dom versions match
         run: |
+          # shellcheck disable=SC2016
           node -e '
             const lock = require("./package-lock.json");
             const pkgs = lock.packages || {};
@@ -87,9 +91,10 @@ jobs:
         with:
           node-version: "20"
           cache: "npm"
-          cache-dependency-path: nevo_server/package-lock.json
+          cache-dependency-path: package-lock.json
 
-      - name: Install dependencies
+      - name: Install dependencies (root npm workspaces)
+        working-directory: .
         run: npm ci --legacy-peer-deps
 
       - name: Lint
@@ -101,6 +106,7 @@ jobs:
       - name: Coverage summary
         if: always()
         run: |
+          # shellcheck disable=SC2016
           if [ -f coverage/coverage-summary.json ]; then
             node -e '
               const t = require("./coverage/coverage-summary.json").total;
@@ -132,10 +138,6 @@ jobs:
           DATABASE_URL: ${{ env.TEST_DATABASE_URL }}
         run: npm run export:openapi
 
-      - name: Install frontend dependencies
-        working-directory: ./nevo_frontend
-        run: npm install --legacy-peer-deps
-
       - name: Check generated API types are up to date
         working-directory: ./nevo_frontend
         run: npm run check:api-types
@@ -164,17 +166,54 @@ jobs:
           key: ${{ runner.os }}-cargo-${{ hashFiles('nevo_contract/Cargo.lock') }}
           restore-keys: ${{ runner.os }}-cargo-
 
+      - name: Cache stellar-cli
+        id: stellar-cli-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/stellar
+          key: stellar-cli-${{ runner.os }}-${{ env.STELLAR_CLI_VERSION }}
+
+      - name: Install stellar-cli
+        if: steps.stellar-cli-cache.outputs.cache-hit != 'true'
+        run: cargo install --locked stellar-cli --version ${{ env.STELLAR_CLI_VERSION }}
       - name: Check every test file is declared as a module
         run: bash scripts/check_test_modules.sh
 
       - name: Build contract
-        run: cargo build --release --target wasm32v1-none
+        run: stellar contract build
 
       - name: Run tests
         run: cargo test --lib
 
       - name: Run Clippy
         run: cargo clippy --all-targets -- -D warnings
+
+  bindings:
+    name: Contract — Bindings Drift
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32v1-none
+
+      - name: Cache stellar-cli
+        id: stellar-cli-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/stellar
+          key: stellar-cli-${{ runner.os }}-${{ env.STELLAR_CLI_VERSION }}
+
+      - name: Install stellar-cli
+        if: steps.stellar-cli-cache.outputs.cache-hit != 'true'
+        run: cargo install --locked stellar-cli --version ${{ env.STELLAR_CLI_VERSION }}
+
+      - name: Regenerate bindings and check for drift
+        run: |
+          bash scripts/generate-contract-bindings.sh
+          git diff --exit-code -- packages/nevo-contract-client
 
   workflow-lint:
     name: Workflow — Lint

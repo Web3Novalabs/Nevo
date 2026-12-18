@@ -706,9 +706,7 @@ export class SyncService implements OnModuleInit {
     const donorWallet = event.value[0];
     const amount = event.value[1];
 
-    await this.poolsService.decrementRaised(contractPoolId, amount);
-
-    await this.donationsService.markRefunded({
+    await this.donationsService.recordRefund({
       poolId: contractPoolId,
       donorWallet,
       amount,
