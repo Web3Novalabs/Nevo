@@ -12,7 +12,7 @@
 use super::*;
 use soroban_sdk::{testutils::Address as _, Address, Env, String};
 
-const GOAL: u128 = 1_000_000;
+const GOAL: i128 = 1_000_000;
 
 fn setup(env: &Env) -> (Address, ContractClient<'_>, u32) {
     env.mock_all_auths();
@@ -144,7 +144,7 @@ fn test_closed_pool_rejects_donations() {
     client.set_pool_state(&pool_id, &PoolState::Cancelled);
     client.close_pool(&pool_id);
 
-    client.donate(&pool_id, &Address::generate(&env), &1u128);
+    client.donate(&pool_id, &Address::generate(&env), &1i128);
 }
 
 #[test]
@@ -165,7 +165,7 @@ fn test_completed_pool_rejects_further_donations() {
     let (_contract_id, client, pool_id) = setup(&env);
     client.donate(&pool_id, &Address::generate(&env), &GOAL);
 
-    client.donate(&pool_id, &Address::generate(&env), &1u128);
+    client.donate(&pool_id, &Address::generate(&env), &1i128);
 }
 
 #[test]
@@ -199,10 +199,10 @@ fn test_non_active_states_reject_donations() {
         let (_contract_id, client, pool_id) = setup(&env);
         client.set_pool_state(&pool_id, &state);
 
-        let result = client.try_donate(&pool_id, &Address::generate(&env), &1u128);
+        let result = client.try_donate(&pool_id, &Address::generate(&env), &1i128);
         assert_eq!(
             result,
-            Err(Ok(ContractError::InvalidPoolState)),
+            Err(Ok(test_support::contract_err(ContractError::InvalidPoolState))),
             "{:?} pool must reject donations",
             state
         );

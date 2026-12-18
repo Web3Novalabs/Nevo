@@ -21,7 +21,7 @@ fn test_stress_create_100_pools() {
             &creator,
             &String::from_str(&env, "Pool"),
             &String::from_str(&env, "Desc"),
-            &((i as u128 + 1) * 1_000_000u128),
+            &((i as i128 + 1) * 1_000_000i128),
             &100_000u64,
         );
         assert_eq!(pool_id, i + 1);
@@ -45,7 +45,7 @@ fn test_stress_independent_state_management() {
             &creator,
             &String::from_str(&env, "Pool"),
             &String::from_str(&env, "Desc"),
-            &1_000_000_000u128,
+            &1_000_000_000i128,
             &100_000u64,
         );
     }
@@ -65,8 +65,8 @@ fn test_stress_independent_state_management() {
 
     // Active pools (1, 6, 11, 16) should accept donations
     let donor = Address::generate(&env);
-    client.donate(&1, &donor, &100_000u128);
-    assert_eq!(client.get_total_raised(&1), 100_000u128);
+    client.donate(&1, &donor, &100_000i128);
+    assert_eq!(client.get_total_raised(&1), 100_000i128);
 }
 
 /// Test 3: Contribution tracking per pool
@@ -83,23 +83,23 @@ fn test_stress_contribution_tracking_per_pool() {
             &creator,
             &String::from_str(&env, "Pool"),
             &String::from_str(&env, "Desc"),
-            &10_000_000_000u128,
+            &10_000_000_000i128,
             &100_000u64,
         );
     }
 
     for i in 1..=50u32 {
         let donor = Address::generate(&env);
-        let amount = (i as u128) * 1_000_000u128;
+        let amount = (i as i128) * 1_000_000i128;
         client.donate(&i, &donor, &amount);
 
         assert_eq!(client.get_total_raised(&i), amount);
         assert_eq!(client.get_contribution(&i, &donor), amount);
     }
 
-    assert_eq!(client.get_total_raised(&1), 1_000_000u128);
-    assert_eq!(client.get_total_raised(&25), 25_000_000u128);
-    assert_eq!(client.get_total_raised(&50), 50_000_000u128);
+    assert_eq!(client.get_total_raised(&1), 1_000_000i128);
+    assert_eq!(client.get_total_raised(&25), 25_000_000i128);
+    assert_eq!(client.get_total_raised(&50), 50_000_000i128);
 }
 
 /// Test 4: State transitions work for all 100 pools
@@ -117,7 +117,7 @@ fn test_stress_state_transitions_for_all_pools() {
             &creator,
             &String::from_str(&env, "Pool"),
             &String::from_str(&env, "Desc"),
-            &1_000_000_000u128,
+            &1_000_000_000i128,
             &100_000u64,
         );
     }
@@ -150,7 +150,7 @@ fn test_stress_resource_usage_many_pools_donations() {
             &creator,
             &String::from_str(&env, "Pool"),
             &String::from_str(&env, "Desc"),
-            &100_000_000_000u128,
+            &100_000_000_000i128,
             &100_000u64,
         );
     }
@@ -158,9 +158,9 @@ fn test_stress_resource_usage_many_pools_donations() {
     for i in 1..=10u32 {
         for _j in 0..10u32 {
             let donor = Address::generate(&env);
-            client.donate(&i, &donor, &1_000_000u128);
+            client.donate(&i, &donor, &1_000_000i128);
         }
-        assert_eq!(client.get_total_raised(&i), 10_000_000u128);
+        assert_eq!(client.get_total_raised(&i), 10_000_000i128);
     }
 
     assert_eq!(client.get_pool_count(), 10);
@@ -191,7 +191,7 @@ fn test_stress_budget_scaling_100_pools() {
         &creator,
         &String::from_str(&env, "Pool"),
         &String::from_str(&env, "Desc"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
     let first_create_cpu = env.cost_estimate().budget().cpu_instruction_cost();
@@ -199,7 +199,7 @@ fn test_stress_budget_scaling_100_pools() {
 
     // Baseline: cost of the first donation to that first pool.
     let donor1 = Address::generate(&env);
-    client.donate(&1, &donor1, &1_000_000u128);
+    client.donate(&1, &donor1, &1_000_000i128);
     let first_donate_cpu = env.cost_estimate().budget().cpu_instruction_cost();
 
     // Fill up to 99 pools.
@@ -208,7 +208,7 @@ fn test_stress_budget_scaling_100_pools() {
             &creator,
             &String::from_str(&env, "Pool"),
             &String::from_str(&env, "Desc"),
-            &1_000_000_000u128,
+            &1_000_000_000i128,
             &100_000u64,
         );
     }
@@ -218,7 +218,7 @@ fn test_stress_budget_scaling_100_pools() {
         &creator,
         &String::from_str(&env, "Pool"),
         &String::from_str(&env, "Desc"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
     let last_create_cpu = env.cost_estimate().budget().cpu_instruction_cost();
@@ -230,7 +230,7 @@ fn test_stress_budget_scaling_100_pools() {
     // the contract -- should cost about the same as donating to pool #1,
     // proving per-pool storage operations don't degrade as pool count grows.
     let donor100 = Address::generate(&env);
-    client.donate(&100, &donor100, &1_000_000u128);
+    client.donate(&100, &donor100, &1_000_000i128);
     let last_donate_cpu = env.cost_estimate().budget().cpu_instruction_cost();
 
     assert!(first_create_cpu > 0, "budget should report nonzero CPU cost");

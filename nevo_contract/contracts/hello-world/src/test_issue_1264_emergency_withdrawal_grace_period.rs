@@ -28,7 +28,7 @@ fn setup_pending_withdrawal(
         &creator,
         &String::from_str(env, "Emergency Pool"),
         &String::from_str(env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
@@ -53,7 +53,7 @@ fn test_execute_at_grace_period_boundary_succeeds() {
 
 /// Executing one second before the grace period elapses fails.
 #[test]
-#[should_panic(expected = "Error(Contract, #21)")]
+#[should_panic(expected = "Error(Contract, #22)")]
 fn test_execute_one_second_before_grace_period_fails() {
     let env = Env::default();
     env.mock_all_auths();
@@ -126,7 +126,7 @@ fn test_multiple_concurrent_emergency_withdrawals_on_different_pools() {
         &creator1,
         &String::from_str(&env, "Pool 1"),
         &String::from_str(&env, "First Pool"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
@@ -134,7 +134,7 @@ fn test_multiple_concurrent_emergency_withdrawals_on_different_pools() {
         &creator2,
         &String::from_str(&env, "Pool 2"),
         &String::from_str(&env, "Second Pool"),
-        &2_000_000_000u128,
+        &2_000_000_000i128,
         &100_000u64,
     );
 
@@ -177,9 +177,9 @@ fn test_cannot_execute_emergency_withdrawal_twice() {
     client.execute_emergency_withdraw(&pool_id);
 }
 
-/// Emergency withdrawal can be requested with a zero amount, though the
-/// execute will succeed after the grace period — the contract does not
-/// enforce a minimum withdrawal amount in the request phase.
+/// A zero-amount emergency withdrawal is rejected at request time with
+/// `InvalidAmount` (issue #1814: amounts must be positive), and no request is
+/// stored.
 #[test]
 fn test_emergency_withdrawal_with_zero_amount() {
     let env = Env::default();
@@ -196,27 +196,23 @@ fn test_emergency_withdrawal_with_zero_amount() {
         &creator,
         &String::from_str(&env, "Zero Amount Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
     env.ledger().set_timestamp(1000);
     let token = create_token(&env, 1_000_000i128, &contract_id);
 
-    // Request with zero amount
-    client.request_emergency_withdraw(&admin, &pool_id, &token, &0i128);
-
-    // Verify the request was stored
-    let request = client.get_emergency_withdrawal(&pool_id);
-    assert_eq!(request.amount, 0i128);
-
-    // Execute after grace period
-    env.ledger().set_timestamp(1000 + GRACE_PERIOD_SECS);
-    client.execute_emergency_withdraw(&pool_id);
-
-    // Execution succeeded — no tokens transferred but no error either
-    let token_client = token::Client::new(&env, &token);
-    assert_eq!(token_client.balance(&admin), 0i128);
+    assert_eq!(
+        client.try_request_emergency_withdraw(&admin, &pool_id, &token, &0i128),
+        Err(Ok(crate::test_support::contract_err(ContractError::InvalidAmount)))
+    );
+    assert_eq!(
+        client.try_get_emergency_withdrawal(&pool_id),
+        Err(Ok(crate::test_support::contract_err(
+            ContractError::EmergencyWithdrawalNotRequested
+        )))
+    );
 }
 
 /// Emergency withdrawal request timestamp is stored and used for grace
@@ -238,7 +234,7 @@ fn test_emergency_withdrawal_with_high_timestamp_no_overflow() {
         &creator,
         &String::from_str(&env, "High Timestamp Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &200_000u64,
     );
 
@@ -277,7 +273,7 @@ fn test_sequential_emergency_withdrawals_on_same_pool() {
         &creator,
         &String::from_str(&env, "Sequential Withdrawal Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 

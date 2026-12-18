@@ -3,15 +3,16 @@
 //!
 //! `request_emergency_withdraw` accepts an arbitrary `amount: i128` and stores it
 //! directly in the `EmergencyWithdrawalRequest` without checking against
-//! `pool.collected`, the contract's actual token balance, or `amount <= 0`.
+//! `pool.collected` or the contract's actual token balance. Since #1814 it
+//! does reject `amount <= 0` with `ContractError::InvalidAmount`.
 //!
 //! Covers:
 //!   (1) Requesting an emergency withdrawal amount larger than `pool.collected`
 //!       is accepted by `request_emergency_withdraw` (storing an unenforceable
 //!       request), while `execute_emergency_withdraw`'s later token transfer
 //!       is what eventually fails when the contract balance cannot cover it.
-//!   (2) Requesting with `amount <= 0` (`0` and negative amounts), which has
-//!       no explicit validation in `request_emergency_withdraw`.
+//!   (2) Requesting with `amount <= 0` (`0` and negative amounts), which is
+//!       rejected with `InvalidAmount`.
 
 use super::*;
 use soroban_sdk::{
@@ -37,7 +38,7 @@ fn setup_pool_with_admin(env: &Env, client: &ContractClient) -> (u32, Address, A
         &creator,
         &String::from_str(env, "Emergency Amount Test Pool"),
         &String::from_str(env, "Tests for issue #1487 amount validation"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
     (pool_id, admin, creator)
@@ -62,9 +63,10 @@ fn test_request_emergency_withdraw_amount_exceeding_collected_accepted_then_exec
 
     let collected_amount: i128 = 100_000_000;
     let token = create_token(&env, collected_amount, &donor);
+    client.set_crowdfunding_token(&admin, &token);
     client.donate_with_token(&pool_id, &donor, &token, &collected_amount);
 
-    assert_eq!(client.get_pool(&pool_id).3, collected_amount as u128);
+    assert_eq!(client.get_pool(&pool_id).3, collected_amount as i128);
 
     // Request an amount larger than both pool.collected and contract token balance.
     let excessive_amount: i128 = 500_000_000;
@@ -116,7 +118,7 @@ fn test_request_emergency_withdraw_exceeding_zero_collected_succeeds_if_contract
     let client = ContractClient::new(&env, &contract_id);
 
     let (pool_id, admin, _) = setup_pool_with_admin(&env, &client);
-    assert_eq!(client.get_pool(&pool_id).3, 0u128);
+    assert_eq!(client.get_pool(&pool_id).3, 0i128);
 
     let unrecorded_balance: i128 = 250_000_000;
     let token = create_token(&env, unrecorded_balance, &contract_id);
@@ -134,81 +136,75 @@ fn test_request_emergency_withdraw_exceeding_zero_collected_succeeds_if_contract
 
 // ── (2) Amount <= 0 (zero and negative amounts) ─────────────────────────────
 
-/// `request_emergency_withdraw` has no explicit validation for `amount == 0`:
-/// a zero-amount request is accepted and stored, and `execute_emergency_withdraw`
-/// completes a 0-value token transfer after the grace period.
+/// A zero-amount request is rejected with `InvalidAmount` (#27) and nothing is
+/// stored (issue #1814).
 #[test]
-fn test_request_emergency_withdraw_zero_amount_accepted() {
+fn test_request_emergency_withdraw_zero_amount_rejected() {
     let env = Env::default();
     env.mock_all_auths();
     let contract_id = env.register(Contract, ());
     let client = ContractClient::new(&env, &contract_id);
 
     let (pool_id, admin, _) = setup_pool_with_admin(&env, &client);
-    let initial_balance: i128 = 100_000_000;
-    let token = create_token(&env, initial_balance, &contract_id);
+    let token = create_token(&env, 100_000_000, &contract_id);
 
     env.ledger().set_timestamp(500);
-    client.request_emergency_withdraw(&admin, &pool_id, &token, &0i128);
+    assert_eq!(
+        client.try_request_emergency_withdraw(&admin, &pool_id, &token, &0i128),
+        Err(Ok(crate::test_support::contract_err(ContractError::InvalidAmount)))
+    );
 
     let withdrawal_key = (Symbol::new(&env, EMERGENCY_WITHDRAWAL_PREFIX), pool_id);
-    let stored_request: EmergencyWithdrawalRequest = env
-        .as_contract(&contract_id, || {
-            env.storage().persistent().get(&withdrawal_key)
-        })
-        .expect("Zero-amount emergency withdrawal request should be stored");
-    assert_eq!(stored_request.amount, 0i128);
-
-    env.ledger().set_timestamp(500 + GRACE_PERIOD_SECS);
-    client.execute_emergency_withdraw(&pool_id);
-
-    let has_request_after = env.as_contract(&contract_id, || {
+    let stored = env.as_contract(&contract_id, || {
         env.storage().persistent().has(&withdrawal_key)
     });
-    assert!(!has_request_after);
-
-    let token_client = token::Client::new(&env, &token);
-    assert_eq!(token_client.balance(&contract_id), initial_balance);
-    assert_eq!(token_client.balance(&admin), 0i128);
+    assert!(!stored, "a rejected request must not be stored");
 }
 
-/// `request_emergency_withdraw` has no explicit validation for `amount < 0`:
-/// a negative amount is accepted and stored in `EmergencyWithdrawalRequest`,
-/// and only fails later during `execute_emergency_withdraw` when the Stellar
-/// Asset Contract rejects a negative transfer amount.
+/// A negative-amount request is rejected with `InvalidAmount` (#27) instead of
+/// being stored and failing later inside the token contract (issue #1814).
 #[test]
-fn test_request_emergency_withdraw_negative_amount_accepted_then_execute_fails() {
+fn test_request_emergency_withdraw_negative_amount_rejected() {
     let env = Env::default();
     env.mock_all_auths();
     let contract_id = env.register(Contract, ());
     let client = ContractClient::new(&env, &contract_id);
 
     let (pool_id, admin, _) = setup_pool_with_admin(&env, &client);
-    let initial_balance: i128 = 100_000_000;
-    let token = create_token(&env, initial_balance, &contract_id);
+    let token = create_token(&env, 100_000_000, &contract_id);
 
-    let negative_amount: i128 = -50_000_000;
     env.ledger().set_timestamp(1_000);
-    client.request_emergency_withdraw(&admin, &pool_id, &token, &negative_amount);
+    assert_eq!(
+        client.try_request_emergency_withdraw(&admin, &pool_id, &token, &-50_000_000i128),
+        Err(Ok(crate::test_support::contract_err(ContractError::InvalidAmount)))
+    );
 
     let withdrawal_key = (Symbol::new(&env, EMERGENCY_WITHDRAWAL_PREFIX), pool_id);
-    let stored_request: EmergencyWithdrawalRequest = env
+    let stored = env.as_contract(&contract_id, || {
+        env.storage().persistent().has(&withdrawal_key)
+    });
+    assert!(!stored, "a rejected request must not be stored");
+}
+
+/// The smallest valid amount (1) is still accepted.
+#[test]
+fn test_request_emergency_withdraw_minimum_positive_amount_accepted() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let contract_id = env.register(Contract, ());
+    let client = ContractClient::new(&env, &contract_id);
+
+    let (pool_id, admin, _) = setup_pool_with_admin(&env, &client);
+    let token = create_token(&env, 100_000_000, &contract_id);
+
+    env.ledger().set_timestamp(500);
+    client.request_emergency_withdraw(&admin, &pool_id, &token, &1i128);
+
+    let withdrawal_key = (Symbol::new(&env, EMERGENCY_WITHDRAWAL_PREFIX), pool_id);
+    let stored: EmergencyWithdrawalRequest = env
         .as_contract(&contract_id, || {
             env.storage().persistent().get(&withdrawal_key)
         })
-        .expect("Negative-amount emergency withdrawal request should be stored");
-    assert_eq!(stored_request.amount, negative_amount);
-
-    // Executing after the grace period fails in the token contract because
-    // Stellar Asset Contract `transfer` rejects negative amounts.
-    env.ledger().set_timestamp(1_000 + GRACE_PERIOD_SECS + 1);
-    let exec_result = client.try_execute_emergency_withdraw(&pool_id);
-    assert!(
-        exec_result.is_err(),
-        "execute_emergency_withdraw must fail when transferring a negative amount"
-    );
-
-    let token_client = token::Client::new(&env, &token);
-    assert_eq!(token_client.balance(&contract_id), initial_balance);
-    assert_eq!(token_client.balance(&admin), 0i128);
+        .expect("a positive amount is stored");
+    assert_eq!(stored.amount, 1i128);
 }

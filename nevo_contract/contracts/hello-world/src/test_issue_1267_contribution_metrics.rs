@@ -39,7 +39,7 @@ fn test_first_contribution_increments_contributor_count_to_one() {
         &creator,
         &String::from_str(&env, "Metrics Pool 1"),
         &String::from_str(&env, "Testing first contribution metric"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
@@ -51,7 +51,7 @@ fn test_first_contribution_increments_contributor_count_to_one() {
     );
 
     // First contribution made
-    client.donate(&pool_id, &donor, &50_000_000u128);
+    client.donate(&pool_id, &donor, &50_000_000i128);
 
     assert_eq!(
         client.get_donor_count(&pool_id),
@@ -75,15 +75,15 @@ fn test_same_contributor_second_contribution_keeps_count_at_one() {
         &creator,
         &String::from_str(&env, "Metrics Pool 2"),
         &String::from_str(&env, "Testing repeat contribution metric"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
-    client.donate(&pool_id, &donor, &20_000_000u128);
+    client.donate(&pool_id, &donor, &20_000_000i128);
     assert_eq!(client.get_donor_count(&pool_id), 1u32);
 
     // Same contributor contributes a second time
-    client.donate(&pool_id, &donor, &30_000_000u128);
+    client.donate(&pool_id, &donor, &30_000_000i128);
 
     assert_eq!(
         client.get_donor_count(&pool_id),
@@ -94,7 +94,7 @@ fn test_same_contributor_second_contribution_keeps_count_at_one() {
     // Also verify individual contribution accumulated correctly
     assert_eq!(
         client.get_contribution(&pool_id, &donor),
-        50_000_000u128,
+        50_000_000i128,
         "Individual contribution should equal sum of donations"
     );
 }
@@ -115,15 +115,15 @@ fn test_different_contributor_increments_count_to_two() {
         &creator,
         &String::from_str(&env, "Metrics Pool 3"),
         &String::from_str(&env, "Testing multiple contributor count"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
-    client.donate(&pool_id, &donor_1, &40_000_000u128);
+    client.donate(&pool_id, &donor_1, &40_000_000i128);
     assert_eq!(client.get_donor_count(&pool_id), 1u32);
 
     // A different contributor donates
-    client.donate(&pool_id, &donor_2, &60_000_000u128);
+    client.donate(&pool_id, &donor_2, &60_000_000i128);
 
     assert_eq!(
         client.get_donor_count(&pool_id),
@@ -149,28 +149,28 @@ fn test_total_raised_updates_correctly_with_multiple_contributions() {
         &creator,
         &String::from_str(&env, "Total Raised Pool"),
         &String::from_str(&env, "Testing total raised calculation"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
     assert_eq!(
         client.get_total_raised(&pool_id),
-        0u128,
+        0i128,
         "Fresh pool must start with 0 total raised"
     );
 
     // Contribution 1
-    let amount_1 = 100_000_000u128;
+    let amount_1 = 100_000_000i128;
     client.donate(&pool_id, &donor_1, &amount_1);
     assert_eq!(client.get_total_raised(&pool_id), amount_1);
 
     // Contribution 2 (same donor)
-    let amount_2 = 150_000_000u128;
+    let amount_2 = 150_000_000i128;
     client.donate(&pool_id, &donor_1, &amount_2);
     assert_eq!(client.get_total_raised(&pool_id), amount_1 + amount_2);
 
     // Contribution 3 (second donor)
-    let amount_3 = 75_000_000u128;
+    let amount_3 = 75_000_000i128;
     client.donate(&pool_id, &donor_2, &amount_3);
     assert_eq!(
         client.get_total_raised(&pool_id),
@@ -178,7 +178,7 @@ fn test_total_raised_updates_correctly_with_multiple_contributions() {
     );
 
     // Contribution 4 (third donor)
-    let amount_4 = 25_000_000u128;
+    let amount_4 = 25_000_000i128;
     client.donate(&pool_id, &donor_3, &amount_4);
     let expected_total = amount_1 + amount_2 + amount_3 + amount_4;
     assert_eq!(client.get_total_raised(&pool_id), expected_total);
@@ -207,7 +207,7 @@ fn test_last_donation_at_timestamp_updates_properly() {
         &creator,
         &String::from_str(&env, "Timestamp Pool"),
         &String::from_str(&env, "Testing last_donation_at"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &200_000u64,
     );
 
@@ -221,7 +221,7 @@ fn test_last_donation_at_timestamp_updates_properly() {
     // First donation at timestamp 10_000
     let ts_1 = 10_000u64;
     env.ledger().set_timestamp(ts_1);
-    client.donate(&pool_id, &donor_1, &100_000_000u128);
+    client.donate(&pool_id, &donor_1, &100_000_000i128);
 
     assert_eq!(
         client.get_last_donation_at(&pool_id),
@@ -232,7 +232,7 @@ fn test_last_donation_at_timestamp_updates_properly() {
     // Second donation at timestamp 25_000
     let ts_2 = 25_000u64;
     env.ledger().set_timestamp(ts_2);
-    client.donate(&pool_id, &donor_2, &50_000_000u128);
+    client.donate(&pool_id, &donor_2, &50_000_000i128);
 
     assert_eq!(
         client.get_last_donation_at(&pool_id),
@@ -243,7 +243,7 @@ fn test_last_donation_at_timestamp_updates_properly() {
     // Third donation at timestamp 40_000 (same donor_1)
     let ts_3 = 40_000u64;
     env.ledger().set_timestamp(ts_3);
-    client.donate(&pool_id, &donor_1, &20_000_000u128);
+    client.donate(&pool_id, &donor_1, &20_000_000i128);
 
     assert_eq!(
         client.get_last_donation_at(&pool_id),
@@ -267,6 +267,7 @@ fn test_metrics_tracked_consistently_via_token_donations() {
     let amount_a: i128 = 200_000_000;
     let amount_b: i128 = 300_000_000;
     let token = create_token(&env, amount_a + amount_b, &donor_a);
+    crate::test_support::use_funding_token(&env, &client, &token);
 
     // Also mint to donor_b
     let sac = StellarAssetClient::new(&env, &token);
@@ -276,7 +277,7 @@ fn test_metrics_tracked_consistently_via_token_donations() {
         &creator,
         &String::from_str(&env, "Token Metrics Pool"),
         &String::from_str(&env, "Testing metrics with token donations"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &200_000u64,
     );
 
@@ -285,7 +286,7 @@ fn test_metrics_tracked_consistently_via_token_donations() {
     client.donate_with_token(&pool_id, &donor_a, &token, &100_000_000i128);
 
     assert_eq!(client.get_donor_count(&pool_id), 1u32);
-    assert_eq!(client.get_total_raised(&pool_id), 100_000_000u128);
+    assert_eq!(client.get_total_raised(&pool_id), 100_000_000i128);
     assert_eq!(client.get_last_donation_at(&pool_id), t1);
 
     // Repeat contribution by donor_a
@@ -294,7 +295,7 @@ fn test_metrics_tracked_consistently_via_token_donations() {
     client.donate_with_token(&pool_id, &donor_a, &token, &100_000_000i128);
 
     assert_eq!(client.get_donor_count(&pool_id), 1u32);
-    assert_eq!(client.get_total_raised(&pool_id), 200_000_000u128);
+    assert_eq!(client.get_total_raised(&pool_id), 200_000_000i128);
     assert_eq!(client.get_last_donation_at(&pool_id), t2);
 
     // Contribution by donor_b
@@ -303,6 +304,6 @@ fn test_metrics_tracked_consistently_via_token_donations() {
     client.donate_with_token(&pool_id, &donor_b, &token, &amount_b);
 
     assert_eq!(client.get_donor_count(&pool_id), 2u32);
-    assert_eq!(client.get_total_raised(&pool_id), 500_000_000u128);
+    assert_eq!(client.get_total_raised(&pool_id), 500_000_000i128);
     assert_eq!(client.get_last_donation_at(&pool_id), t3);
 }

@@ -54,7 +54,7 @@ fn setup_cancelled(env: &Env) -> CancelSetup<'_> {
     let donors = [Address::generate(env), Address::generate(env)];
     for (donor, amount) in donors.iter().zip([400i128, 600i128]) {
         asset.mint(donor, &amount);
-        client.donate_with_token(&pool_id, donor, &amount, &token);
+        client.donate_with_token(&pool_id, donor, &token, &amount);
     }
 
     client.set_pool_state(&pool_id, &PoolState::Cancelled);
@@ -78,7 +78,7 @@ fn test_cancelled_pool_with_funds_cannot_close() {
     assert_eq!(s.client.get_total_raised(&s.pool_id), 1_000);
     assert_eq!(
         s.client.try_close_pool(&s.pool_id),
-        Err(Ok(ContractError::PoolHasFunds))
+        Err(Ok(test_support::contract_err(ContractError::PoolHasUnrefundedFunds)))
     );
     assert!(!s.client.get_pool(&s.pool_id).4);
     assert_eq!(
@@ -97,7 +97,7 @@ fn test_cancelled_pool_refunds_available_without_deadline() {
 
     for (donor, amount) in s.donors.iter().zip([400i128, 600i128]) {
         assert_eq!(token_client.balance(donor), 0);
-        s.client.refund_donation(&s.pool_id, donor);
+        s.client.refund_donation(&s.pool_id, donor, &s.token);
         assert_eq!(token_client.balance(donor), amount);
     }
 
@@ -112,7 +112,7 @@ fn test_cancelled_pool_closes_after_all_refunds() {
     let s = setup_cancelled(&env);
 
     for donor in s.donors.iter() {
-        s.client.refund_donation(&s.pool_id, donor);
+        s.client.refund_donation(&s.pool_id, donor, &s.token);
     }
 
     s.client.close_pool(&s.pool_id);
@@ -270,7 +270,7 @@ fn test_cannot_close_already_closed_pool() {
 fn test_approved_allocations_and_claims_persist_through_closure() {
     let env = Env::default();
     let s = setup(&env);
-    let approved = String::from_str(&env, "Approved");
+    let approved = ApplicationStatus::Approved;
 
     s.client.close_pool(&s.pool_id);
 
@@ -306,7 +306,7 @@ fn test_pending_claim_after_closure_is_rejected_without_transfer() {
     assert_eq!(
         s.client
             .try_claim_funds(&s.pending_student, &s.pool_id, &100i128, &s.token),
-        Err(Ok(ContractError::PoolIsClosed))
+        Err(Ok(test_support::contract_err(ContractError::PoolIsClosed)))
     );
     assert_eq!(token_client.balance(&s.pending_student), 0);
     assert_eq!(token_client.balance(&s.contract_id), contract_balance);

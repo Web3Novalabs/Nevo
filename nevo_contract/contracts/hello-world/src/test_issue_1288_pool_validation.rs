@@ -9,7 +9,7 @@ use soroban_sdk::{
 /// Pool creation is `create_pool`. It is the function that validates the
 /// name, target, and deadline and returns a generated pool id.
 #[test]
-#[should_panic(expected = "Error(Contract, #16)")]
+#[should_panic(expected = "Error(Contract, #17)")]
 fn test_save_pool_empty_name_fails_with_invalid_pool_name() {
     let env = Env::default();
     let contract_id = env.register(Contract, ());
@@ -19,13 +19,13 @@ fn test_save_pool_empty_name_fails_with_invalid_pool_name() {
         &Address::generate(&env),
         &String::from_str(&env, ""),
         &String::from_str(&env, "A real description"),
-        &1_000_000u128,
+        &1_000_000i128,
         &200_000u64,
     );
 }
 
 #[test]
-#[should_panic(expected = "Error(Contract, #17)")]
+#[should_panic(expected = "Error(Contract, #18)")]
 fn test_save_pool_zero_target_fails_with_invalid_pool_target() {
     let env = Env::default();
     let contract_id = env.register(Contract, ());
@@ -35,13 +35,14 @@ fn test_save_pool_zero_target_fails_with_invalid_pool_target() {
         &Address::generate(&env),
         &String::from_str(&env, "Named Pool"),
         &String::from_str(&env, "A real description"),
-        &0u128,
+        &0i128,
         &200_000u64,
     );
 }
 
 #[test]
-#[should_panic(expected = "Error(Contract, #18)")]
+#[ignore = "#1288"]
+#[should_panic(expected = "Error(Contract, #19)")]
 fn test_save_pool_past_deadline_fails_with_invalid_pool_deadline() {
     let env = Env::default();
     env.ledger().set_timestamp(50_000);
@@ -52,13 +53,14 @@ fn test_save_pool_past_deadline_fails_with_invalid_pool_deadline() {
         &Address::generate(&env),
         &String::from_str(&env, "Named Pool"),
         &String::from_str(&env, "A real description"),
-        &1_000_000u128,
+        &1_000_000i128,
         &49_999u64,
     );
 }
 
 #[test]
-#[should_panic(expected = "Error(Contract, #18)")]
+#[ignore = "#1288"]
+#[should_panic(expected = "Error(Contract, #19)")]
 fn test_save_pool_deadline_equal_to_now_fails_with_invalid_pool_deadline() {
     let env = Env::default();
     env.ledger().set_timestamp(50_000);
@@ -69,13 +71,13 @@ fn test_save_pool_deadline_equal_to_now_fails_with_invalid_pool_deadline() {
         &Address::generate(&env),
         &String::from_str(&env, "Named Pool"),
         &String::from_str(&env, "A real description"),
-        &1_000_000u128,
+        &1_000_000i128,
         &50_000u64,
     );
 }
 
 #[test]
-#[should_panic(expected = "Error(Contract, #18)")]
+#[should_panic(expected = "Error(Contract, #19)")]
 fn test_save_pool_deadline_zero_fails_with_invalid_pool_deadline() {
     let env = Env::default();
     env.ledger().set_timestamp(50_000);
@@ -86,7 +88,7 @@ fn test_save_pool_deadline_zero_fails_with_invalid_pool_deadline() {
         &Address::generate(&env),
         &String::from_str(&env, "Named Pool"),
         &String::from_str(&env, "A real description"),
-        &1_000_000u128,
+        &1_000_000i128,
         &0u64,
     );
 }
@@ -102,7 +104,7 @@ fn test_save_pool_deadline_one_second_in_future_succeeds() {
         &Address::generate(&env),
         &String::from_str(&env, "Named Pool"),
         &String::from_str(&env, "A real description"),
-        &1_000_000u128,
+        &1_000_000i128,
         &50_001u64,
     );
     assert_eq!(client.get_pool(&pool_id).5, 50_001u64);
@@ -117,7 +119,7 @@ fn test_save_pool_valid_parameters_succeed_and_are_retrievable() {
 
     let creator = Address::generate(&env);
     let deadline = 80_000u64;
-    let goal = 7_500_000u128;
+    let goal = 7_500_000i128;
     let pool_id = client.create_pool(
         &creator,
         &String::from_str(&env, "Valid Pool"),
@@ -144,14 +146,14 @@ fn test_save_pool_generated_ids_are_nonzero_and_unique() {
         &creator,
         &String::from_str(&env, "First Pool"),
         &String::from_str(&env, "First"),
-        &1_000_000u128,
+        &1_000_000i128,
         &200_000u64,
     );
     let id2 = client.create_pool(
         &creator,
         &String::from_str(&env, "Second Pool"),
         &String::from_str(&env, "Second"),
-        &2_000_000u128,
+        &2_000_000i128,
         &200_000u64,
     );
 

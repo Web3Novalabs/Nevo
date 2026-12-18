@@ -100,7 +100,7 @@ fn test_mock_auth_cannot_bypass_admin_for_emergency_withdraw() {
         &creator,
         &String::from_str(&env, "Pool"),
         &String::from_str(&env, "Desc"),
-        &1_000_000u128,
+        &1_000_000i128,
         &100_000u64,
     );
 
@@ -152,7 +152,7 @@ fn test_claim_funds_requires_student_auth() {
         &creator,
         &String::from_str(&env, "Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
@@ -196,7 +196,7 @@ fn test_create_pool_for_school_requires_creator_auth() {
                     creator.clone(),
                     String::from_str(&env, "Title"),
                     String::from_str(&env, "Desc"),
-                    1_000_000u128,
+                    1_000_000i128,
                     school.clone(),
                     100_000u64,
                 )
@@ -208,7 +208,7 @@ fn test_create_pool_for_school_requires_creator_auth() {
             &creator,
             &String::from_str(&env, "Title"),
             &String::from_str(&env, "Desc"),
-            &1_000_000u128,
+            &1_000_000i128,
             &school,
             &100_000u64,
         );
@@ -231,7 +231,7 @@ fn test_donate_with_token_requires_donor_auth() {
         &creator,
         &String::from_str(&env, "Pool"),
         &String::from_str(&env, "Desc"),
-        &1_000_000u128,
+        &1_000_000i128,
         &100_000u64,
     );
 
@@ -264,7 +264,7 @@ fn test_apply_to_pool_requires_student_auth() {
         &creator,
         &String::from_str(&env, "Pool"),
         &String::from_str(&env, "Desc"),
-        &1_000_000u128,
+        &1_000_000i128,
         &100_000u64,
     );
 
@@ -306,7 +306,7 @@ fn test_unlinked_school_cannot_approve_application() {
         &school,
         &String::from_str(&env, "Linked Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &school,
         &100_000u64,
     );
@@ -331,7 +331,7 @@ fn test_cross_user_cannot_save_pool_metadata() {
         &sponsor,
         &String::from_str(&env, "Pool"),
         &String::from_str(&env, "Desc"),
-        &1_000_000u128,
+        &1_000_000i128,
         &100_000u64,
     );
 
@@ -379,7 +379,7 @@ fn test_cross_user_cannot_close_pool() {
         &sponsor,
         &String::from_str(&env, "Pool"),
         &String::from_str(&env, "Desc"),
-        &1_000_000u128,
+        &1_000_000i128,
         &100_000u64,
     );
 
@@ -417,7 +417,7 @@ fn test_cross_user_cannot_set_pool_token() {
         &sponsor,
         &String::from_str(&env, "Pool"),
         &String::from_str(&env, "Desc"),
-        &1_000_000u128,
+        &1_000_000i128,
         &100_000u64,
     );
 
@@ -532,7 +532,7 @@ fn test_user_data_isolation_applications_and_claims() {
         &school,
         &String::from_str(&env, "Scholarship Pool"),
         &String::from_str(&env, "Education fund"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &school,
         &100_000u64,
     );
@@ -548,15 +548,15 @@ fn test_user_data_isolation_applications_and_claims() {
 
     assert_eq!(
         client.get_application_status(&pool_id, &student_a),
-        String::from_str(&env, "Approved")
+        ApplicationStatus::Approved
     );
     assert_eq!(
         client.get_application_status(&pool_id, &student_b),
-        String::from_str(&env, "Pending")
+        ApplicationStatus::Pending
     );
 
     // Provide collected funds to pool
-    client.donate(&pool_id, &admin, &500_000u128);
+    client.donate(&pool_id, &admin, &500_000i128);
 
     // Student A claims partial funds
     client.claim_funds(&student_a, &pool_id, &10_000i128, &token);
@@ -583,23 +583,23 @@ fn test_user_data_isolation_donor_contributions() {
         &creator,
         &String::from_str(&env, "Community Pool"),
         &String::from_str(&env, "Description"),
-        &10_000_000u128,
+        &10_000_000i128,
         &100_000u64,
     );
 
-    client.donate(&pool_id, &donor_1, &1_000_000u128);
-    client.donate(&pool_id, &donor_2, &2_500_000u128);
+    client.donate(&pool_id, &donor_1, &1_000_000i128);
+    client.donate(&pool_id, &donor_2, &2_500_000i128);
 
-    assert_eq!(client.get_contribution(&pool_id, &donor_1), 1_000_000u128);
-    assert_eq!(client.get_contribution(&pool_id, &donor_2), 2_500_000u128);
+    assert_eq!(client.get_contribution(&pool_id, &donor_1), 1_000_000i128);
+    assert_eq!(client.get_contribution(&pool_id, &donor_2), 2_500_000i128);
     assert_eq!(client.get_donor_count(&pool_id), 2);
 
     // Donor 1 donates again
-    client.donate(&pool_id, &donor_1, &500_000u128);
+    client.donate(&pool_id, &donor_1, &500_000i128);
 
     // Donor 1 updated, Donor 2 untouched, donor count unchanged
-    assert_eq!(client.get_contribution(&pool_id, &donor_1), 1_500_000u128);
-    assert_eq!(client.get_contribution(&pool_id, &donor_2), 2_500_000u128);
+    assert_eq!(client.get_contribution(&pool_id, &donor_1), 1_500_000i128);
+    assert_eq!(client.get_contribution(&pool_id, &donor_2), 2_500_000i128);
     assert_eq!(client.get_donor_count(&pool_id), 2);
 }
 
@@ -622,7 +622,7 @@ fn test_user_data_isolation_milestones() {
         &school,
         &String::from_str(&env, "Milestone Isolation Pool"),
         &String::from_str(&env, "Description"),
-        &500_000u128,
+        &500_000i128,
         &school,
         &100_000u64,
     );
@@ -631,7 +631,7 @@ fn test_user_data_isolation_milestones() {
     client.apply_to_pool(&pool_id, &student_2, &String::from_str(&env, "App 2"));
     approve_application_for_test(&env, &contract_id, &client, pool_id, &school, &student_1, true);
 
-    let milestones = Vec::from_array(&env, [Milestone { amount: 500_000u128 }]);
+    let milestones = Vec::from_array(&env, [Milestone { amount: 500_000i128 }]);
     client.setup_application_milestones(&pool_id, &student_1, &milestones);
 
     assert_eq!(client.get_milestones(&pool_id, &student_1).len(), 1);

@@ -19,7 +19,7 @@ fn test_create_pool_valid_config() {
         &creator,
         &String::from_str(&env, "Education Fund"),
         &String::from_str(&env, "Supporting students in need"),
-        &5_000_000_000u128,
+        &5_000_000_000i128,
         &200_000u64,
     );
 
@@ -27,15 +27,15 @@ fn test_create_pool_valid_config() {
     let pool = client.get_pool(&pool_id);
     assert_eq!(pool.0, pool_id);
     assert_eq!(pool.1, creator);
-    assert_eq!(pool.2, 5_000_000_000u128);
-    assert_eq!(pool.3, 0u128);
+    assert_eq!(pool.2, 5_000_000_000i128);
+    assert_eq!(pool.3, 0i128);
     assert_eq!(pool.4, false);
     assert_eq!(pool.5, 200_000u64);
 }
 
 /// Test 2: Invalid description (too long) fails validation
 #[test]
-#[should_panic(expected = "Description exceeds maximum length")]
+#[should_panic(expected = "Error(Contract, #41)")]
 fn test_create_pool_invalid_description_too_long() {
     let env = Env::default();
     let contract_id = env.register(Contract, ());
@@ -46,7 +46,7 @@ fn test_create_pool_invalid_description_too_long() {
         &Address::generate(&env),
         &String::from_str(&env, "Title"),
         &long_desc,
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 }
@@ -64,21 +64,21 @@ fn test_create_pool_id_increments() {
         &creator,
         &String::from_str(&env, "Pool 1"),
         &String::from_str(&env, "First"),
-        &1_000_000u128,
+        &1_000_000i128,
         &100_000u64,
     );
     let id2 = client.create_pool(
         &creator,
         &String::from_str(&env, "Pool 2"),
         &String::from_str(&env, "Second"),
-        &2_000_000u128,
+        &2_000_000i128,
         &100_000u64,
     );
     let id3 = client.create_pool(
         &creator,
         &String::from_str(&env, "Pool 3"),
         &String::from_str(&env, "Third"),
-        &3_000_000u128,
+        &3_000_000i128,
         &100_000u64,
     );
 
@@ -99,16 +99,16 @@ fn test_create_pool_state_initialized_active() {
         &creator,
         &String::from_str(&env, "Active Pool"),
         &String::from_str(&env, "Description"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
     // Pool should be in Active state - donate should succeed (Active is the only accepting state)
     let donor = Address::generate(&env);
-    client.donate(&pool_id, &donor, &100_000_000u128);
+    client.donate(&pool_id, &donor, &100_000_000i128);
 
     let pool = client.get_pool(&pool_id);
-    assert_eq!(pool.3, 100_000_000u128);
+    assert_eq!(pool.3, 100_000_000i128);
     assert_eq!(pool.4, false); // is_closed = false
 }
 
@@ -124,13 +124,13 @@ fn test_create_pool_metrics_initialized_correctly() {
         &creator,
         &String::from_str(&env, "Metrics Pool"),
         &String::from_str(&env, "Check metrics"),
-        &10_000_000_000u128,
+        &10_000_000_000i128,
         &100_000u64,
     );
 
     // Verify all initial metrics
     assert_eq!(client.get_pool_count(), 1);
-    assert_eq!(client.get_total_raised(&pool_id), 0u128);
+    assert_eq!(client.get_total_raised(&pool_id), 0i128);
     assert_eq!(client.get_donor_count(&pool_id), 0u32);
 }
 
@@ -145,7 +145,7 @@ fn test_create_pool_metadata_stored() {
     let title = String::from_str(&env, "Emergency Relief");
     let description = String::from_str(&env, "Helping flood victims in the region");
 
-    let pool_id = client.create_pool(&creator, &title, &description, &1_000_000_000u128, &100_000u64);
+    let pool_id = client.create_pool(&creator, &title, &description, &1_000_000_000i128, &100_000u64);
 
     let (stored_title, stored_desc) = client.get_pool_metadata(&pool_id);
     assert_eq!(stored_title, title);
@@ -164,7 +164,7 @@ fn test_create_pool_zero_goal() {
         &Address::generate(&env),
         &String::from_str(&env, "Zero Goal Pool"),
         &String::from_str(&env, "Testing zero goal"),
-        &0u128,
+        &0i128,
         &100_000u64,
     );
 }
@@ -181,7 +181,7 @@ fn test_create_pool_max_description_length() {
         &Address::generate(&env),
         &String::from_str(&env, "Title"),
         &max_desc,
-        &1_000_000u128,
+        &1_000_000i128,
         &100_000u64,
     );
 
@@ -191,7 +191,7 @@ fn test_create_pool_max_description_length() {
 
 /// Test 9: Description of 501 characters fails
 #[test]
-#[should_panic(expected = "Description exceeds maximum length")]
+#[should_panic(expected = "Error(Contract, #41)")]
 fn test_create_pool_501_char_description_fails() {
     let env = Env::default();
     let contract_id = env.register(Contract, ());
@@ -202,7 +202,7 @@ fn test_create_pool_501_char_description_fails() {
         &Address::generate(&env),
         &String::from_str(&env, "Title"),
         &long_desc,
-        &1_000_000u128,
+        &1_000_000i128,
         &100_000u64,
     );
 }
@@ -221,7 +221,7 @@ fn test_create_pool_pool_count_tracks_total() {
         &creator,
         &String::from_str(&env, "Pool 1"),
         &String::from_str(&env, "Desc"),
-        &1_000_000u128,
+        &1_000_000i128,
         &100_000u64,
     );
     assert_eq!(client.get_pool_count(), 1);
@@ -230,7 +230,7 @@ fn test_create_pool_pool_count_tracks_total() {
         &creator,
         &String::from_str(&env, "Pool 2"),
         &String::from_str(&env, "Desc"),
-        &2_000_000u128,
+        &2_000_000i128,
         &100_000u64,
     );
     assert_eq!(client.get_pool_count(), 2);
@@ -248,14 +248,14 @@ fn test_create_pool_invalid_empty_title() {
         &Address::generate(&env),
         &String::from_str(&env, ""),
         &String::from_str(&env, "Valid description"),
-        &1_000_000u128,
+        &1_000_000i128,
         &100_000u64,
     );
 }
 
 /// Test 12: Invalid config with empty description fails validation
 #[test]
-#[should_panic(expected = "Description cannot be empty")]
+#[should_panic(expected = "Error(Contract, #40)")]
 fn test_create_pool_invalid_empty_description() {
     let env = Env::default();
     let contract_id = env.register(Contract, ());
@@ -265,7 +265,7 @@ fn test_create_pool_invalid_empty_description() {
         &Address::generate(&env),
         &String::from_str(&env, "Valid Title"),
         &String::from_str(&env, ""),
-        &1_000_000u128,
+        &1_000_000i128,
         &100_000u64,
     );
 }
@@ -282,7 +282,7 @@ fn test_create_pool_invalid_zero_duration() {
         &Address::generate(&env),
         &String::from_str(&env, "Valid Title"),
         &String::from_str(&env, "Valid description"),
-        &1_000_000u128,
+        &1_000_000i128,
         &0u64,
     );
 }
@@ -299,14 +299,14 @@ fn test_create_pool_state_active_before_donation() {
         &creator,
         &String::from_str(&env, "Fresh Pool"),
         &String::from_str(&env, "Just created"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
     // A freshly created pool is Active: not closed and no funds raised yet
     let pool = client.get_pool(&pool_id);
     assert_eq!(pool.4, false); // is_closed = false
-    assert_eq!(pool.3, 0u128); // total_raised = 0
+    assert_eq!(pool.3, 0i128); // total_raised = 0
 }
 
 /// Test 15: Pool metrics start at zero for a newly created pool
@@ -321,11 +321,11 @@ fn test_create_pool_metrics_start_at_zero() {
         &creator,
         &String::from_str(&env, "Zero Metrics Pool"),
         &String::from_str(&env, "Metrics start at zero"),
-        &5_000_000_000u128,
+        &5_000_000_000i128,
         &100_000u64,
     );
 
-    assert_eq!(client.get_total_raised(&pool_id), 0u128);
+    assert_eq!(client.get_total_raised(&pool_id), 0i128);
     assert_eq!(client.get_donor_count(&pool_id), 0u32);
     assert_eq!(client.get_pool_count(), 1);
 }

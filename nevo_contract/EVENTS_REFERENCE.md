@@ -15,6 +15,7 @@ This document provides a quick reference for all events emitted by the Nevo smar
 | Contribution | `contrib` | Emitted for token-based private donations |
 | Pool Closed | `pool_cls` | Emitted when a pool is closed |
 | Application Submitted | `app_sub` | Emitted when a student applies to a pool |
+| Donation Refunded | `don_refnd` | Emitted when a donor is refunded in full after a pool's refund window opens |
 
 ---
 
@@ -182,6 +183,46 @@ for event in env.events().all() {
 
 ---
 
+### 6. DONATION_REFUND
+
+**Emitted by**: `refund_donation()`
+
+**Topics**:
+- `[0]`: Event symbol (`don_refnd`)
+- `[1]`: Pool ID (u32)
+
+**Data**:
+```rust
+(
+    donor: Address,        // Donor who was refunded
+    amount: i128,          // Amount refunded (the donor's whole contribution)
+    donor_count: u32       // Current donor count after this refund (issue #1809)
+)
+```
+
+`donor_count` is the same value `get_donor_count(pool_id)` returns immediately
+after the refund: the number of donors that still have funds in the pool. It is
+never an unsigned underflow, because a refund only succeeds for a donor who is
+counted. Use `get_lifetime_donor_count(pool_id)` for the number of distinct
+donors who ever contributed.
+
+Earlier versions emitted only `(donor, amount)`. Consumers that read the first
+two fields positionally keep working; the third field is additive.
+
+**Privacy**: Public (donor address visible)
+
+**Example Usage**:
+```rust
+for event in env.events().all() {
+    if event.topics[0] == symbol_short!("don_refnd") {
+        let (donor, amount, donor_count): (Address, i128, u32) = event.data;
+        // Process refund...
+    }
+}
+```
+
+---
+
 ## Event Filtering Examples
 
 ### Filter by Event Type
@@ -318,6 +359,7 @@ fn test_event_emission() {
 | Version | Date | Changes |
 |---------|------|---------|
 | 1.0.0 | May 29, 2026 | Initial event system implementation |
+| 1.1.0 | — | Documented `don_refnd`; it now carries the updated donor count as a third field (issue #1809). |
 
 ---
 

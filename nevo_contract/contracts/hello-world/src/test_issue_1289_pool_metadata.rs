@@ -15,7 +15,7 @@ fn test_get_pool_metadata_existing_pool_returns_saved_fields() {
         &Address::generate(&env),
         &title,
         &description,
-        &4_000_000_000u128,
+        &4_000_000_000i128,
         &250_000u64,
     );
 
@@ -46,7 +46,7 @@ fn test_get_pool_metadata_matches_explicit_saved_values() {
         &Address::generate(&env),
         &title,
         &description,
-        &9_000_000u128,
+        &9_000_000i128,
         &180_000u64,
     );
 
@@ -75,14 +75,14 @@ fn test_get_pool_metadata_pools_are_independent() {
         &Address::generate(&env),
         &title_a,
         &description_a,
-        &1_000_000u128,
+        &1_000_000i128,
         &120_000u64,
     );
     let id_b = client.create_pool(
         &Address::generate(&env),
         &title_b,
         &description_b,
-        &2_000_000u128,
+        &2_000_000i128,
         &130_000u64,
     );
 

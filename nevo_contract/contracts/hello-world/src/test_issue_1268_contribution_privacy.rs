@@ -41,23 +41,20 @@ fn test_public_contribution_emits_event_with_privacy_flag_false() {
         &creator,
         &String::from_str(&env, "Public Contribution Pool"),
         &String::from_str(&env, "Testing public contribution privacy flag"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
-
-    let events_before = env.events().all().len();
 
     let app_data = String::from_str(&env, "Public student application data");
     client.apply_to_pool(&pool_id, &student, &app_data);
 
-    let events = env.events().all();
     assert_eq!(
-        events.len(),
-        events_before + 1,
+        crate::test_support::event_count(&env, &contract_id),
+        1,
         "A public contribution must emit exactly one new event"
     );
 
-    let event = events.last().unwrap();
+    let event = crate::test_support::last_event(&env, &contract_id);
     // Verify topic: topic[0] is APPLICATION_SUBMITTED ("app_sub"), topic[1] is pool_id
     assert_eq!(event.1.len(), 2, "Event must have exactly 2 topics");
     let topic_sym: Symbol = event.1.get(0).unwrap().try_into_val(&env).unwrap();
@@ -90,27 +87,25 @@ fn test_private_contribution_emits_event_with_privacy_flag_true() {
     let donor = Address::generate(&env);
     let amount: i128 = 250_000_000;
     let token = create_token(&env, amount, &donor);
+    crate::test_support::use_funding_token(&env, &client, &token);
 
     let pool_id = client.create_pool(
         &creator,
         &String::from_str(&env, "Private Contribution Pool"),
         &String::from_str(&env, "Testing private contribution privacy flag"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
-    let events_before = env.events().all().len();
-
     client.donate_with_token(&pool_id, &donor, &token, &amount);
 
-    let events = env.events().all();
     assert_eq!(
-        events.len(),
-        events_before + 1,
+        crate::test_support::event_count(&env, &contract_id),
+        1,
         "A private contribution must emit exactly one new event"
     );
 
-    let event = events.last().unwrap();
+    let event = crate::test_support::last_event(&env, &contract_id);
     // Verify topic: topic[0] is CONTRIBUTION ("contrib"), topic[1] is pool_id
     assert_eq!(event.1.len(), 2, "Event must have exactly 2 topics");
     let topic_sym: Symbol = event.1.get(0).unwrap().try_into_val(&env).unwrap();
@@ -119,11 +114,11 @@ fn test_private_contribution_emits_event_with_privacy_flag_true() {
     assert_eq!(topic_id, pool_id);
 
     // Verify data: (donor, amount, new_collected, privacy_flag)
-    let (emitted_donor, emitted_amount, new_collected, is_private): (Address, i128, u128, bool) =
+    let (emitted_donor, emitted_amount, new_collected, is_private): (Address, i128, i128, bool) =
         event.2.try_into_val(&env).unwrap();
     assert_eq!(emitted_donor, donor);
     assert_eq!(emitted_amount, amount);
-    assert_eq!(new_collected, amount as u128);
+    assert_eq!(new_collected, amount as i128);
     assert!(
         is_private,
         "Private contribution event must have privacy_flag = true"
@@ -146,36 +141,27 @@ fn test_contribution_events_contain_all_required_fields_and_privacy_status() {
 
     let amount: i128 = 500_000_000;
     let token = create_token(&env, amount, &donor);
+    crate::test_support::use_funding_token(&env, &client, &token);
 
     let pool_id = client.create_pool(
         &creator,
         &String::from_str(&env, "All Fields Pool"),
         &String::from_str(&env, "Testing event fields integrity"),
-        &2_000_000_000u128,
+        &2_000_000_000i128,
         &100_000u64,
     );
 
-    // 1. Submit public contribution / application
+    // 1. Submit public contribution / application. `env.events()` holds the
+    // last invocation's events, so read each event right after its call.
     client.apply_to_pool(
         &pool_id,
         &student,
         &String::from_str(&env, "Student application"),
     );
+    assert_eq!(crate::test_support::event_count(&env, &contract_id), 1);
+    let app_event = crate::test_support::last_event(&env, &contract_id);
 
-    // 2. Submit private contribution
-    client.donate_with_token(&pool_id, &donor, &token, &amount);
-
-    let events = env.events().all();
-    let contract_events: soroban_sdk::Vec<_> = events
-        .iter()
-        .filter(|(c, _, _)| *c == contract_id)
-        .collect();
-
-    // Must have pool creation, application, and donation events
-    assert!(contract_events.len() >= 3);
-
-    // Check the application event (second contract event)
-    let app_event = contract_events.get(1).unwrap();
+    // Check the application event
     assert_eq!(app_event.1.len(), 2, "Application event must have 2 topics");
     let app_topic_sym: Symbol = app_event.1.get(0).unwrap().try_into_val(&env).unwrap();
     let app_topic_id: u32 = app_event.1.get(1).unwrap().try_into_val(&env).unwrap();
@@ -191,8 +177,10 @@ fn test_contribution_events_contain_all_required_fields_and_privacy_status() {
         "Public application privacy flag must be false"
     );
 
-    // Check the contribution event (third contract event)
-    let contrib_event = contract_events.get(2).unwrap();
+    // 2. Submit private contribution and check its event
+    client.donate_with_token(&pool_id, &donor, &token, &amount);
+    assert_eq!(crate::test_support::event_count(&env, &contract_id), 1);
+    let contrib_event = crate::test_support::last_event(&env, &contract_id);
     assert_eq!(
         contrib_event.1.len(),
         2,
@@ -203,11 +191,11 @@ fn test_contribution_events_contain_all_required_fields_and_privacy_status() {
     assert_eq!(contrib_topic_sym, symbol_short!("contrib"));
     assert_eq!(contrib_topic_id, pool_id);
 
-    let (c_donor, c_amount, c_collected, c_privacy): (Address, i128, u128, bool) =
+    let (c_donor, c_amount, c_collected, c_privacy): (Address, i128, i128, bool) =
         contrib_event.2.try_into_val(&env).unwrap();
     assert_eq!(c_donor, donor, "Donor address must match");
     assert_eq!(c_amount, amount, "Contribution amount must match");
-    assert_eq!(c_collected, amount as u128, "New collected total must match");
+    assert_eq!(c_collected, amount as i128, "New collected total must match");
     assert_eq!(
         c_privacy, true,
         "Private contribution privacy flag must be true"
@@ -228,42 +216,40 @@ fn test_multiple_contributions_preserve_independent_privacy_flags() {
     let student_1 = Address::generate(&env);
     let student_2 = Address::generate(&env);
 
+    // A pool accepts a single crowdfunding token, so both donors use `token_1`.
     let token_1 = create_token(&env, 100_000_000, &donor_1);
-    let token_2 = create_token(&env, 200_000_000, &donor_2);
+    StellarAssetClient::new(&env, &token_1).mint(&donor_2, &200_000_000);
+    crate::test_support::use_funding_token(&env, &client, &token_1);
 
     let pool_id = client.create_pool(
         &creator,
         &String::from_str(&env, "Mixed Privacy Pool"),
         &String::from_str(&env, "Testing multiple events with varying privacy"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
     // Public contribution 1
     client.apply_to_pool(&pool_id, &student_1, &String::from_str(&env, "App 1"));
-    let events = env.events().all();
-    let last = events.last().unwrap();
+    let last = crate::test_support::last_event(&env, &contract_id);
     let (_, _, priv_1): (Address, u32, bool) = last.2.try_into_val(&env).unwrap();
     assert!(!priv_1, "First public contribution flag must be false");
 
     // Private contribution 1
     client.donate_with_token(&pool_id, &donor_1, &token_1, &100_000_000);
-    let events = env.events().all();
-    let last = events.last().unwrap();
-    let (_, _, _, priv_2): (Address, i128, u128, bool) = last.2.try_into_val(&env).unwrap();
+    let last = crate::test_support::last_event(&env, &contract_id);
+    let (_, _, _, priv_2): (Address, i128, i128, bool) = last.2.try_into_val(&env).unwrap();
     assert!(priv_2, "First private contribution flag must be true");
 
     // Public contribution 2
     client.apply_to_pool(&pool_id, &student_2, &String::from_str(&env, "App 2"));
-    let events = env.events().all();
-    let last = events.last().unwrap();
+    let last = crate::test_support::last_event(&env, &contract_id);
     let (_, _, priv_3): (Address, u32, bool) = last.2.try_into_val(&env).unwrap();
     assert!(!priv_3, "Second public contribution flag must be false");
 
     // Private contribution 2
-    client.donate_with_token(&pool_id, &donor_2, &token_2, &200_000_000);
-    let events = env.events().all();
-    let last = events.last().unwrap();
-    let (_, _, _, priv_4): (Address, i128, u128, bool) = last.2.try_into_val(&env).unwrap();
+    client.donate_with_token(&pool_id, &donor_2, &token_1, &200_000_000);
+    let last = crate::test_support::last_event(&env, &contract_id);
+    let (_, _, _, priv_4): (Address, i128, i128, bool) = last.2.try_into_val(&env).unwrap();
     assert!(priv_4, "Second private contribution flag must be true");
 }
