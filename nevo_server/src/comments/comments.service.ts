@@ -111,7 +111,7 @@ export class CommentsService {
     dto: UpdateCommentDto,
   ): Promise<Comment> {
     const comment = await this.getActiveComment(id);
-    await this.assertCanModify(comment, publicKey);
+    await this.assertCanModify(comment, publicKey, 'update');
 
     comment.text = dto.text;
     return this.commentRepository.save(comment);
@@ -119,7 +119,7 @@ export class CommentsService {
 
   async remove(id: string, publicKey: string): Promise<void> {
     const comment = await this.getActiveComment(id);
-    await this.assertCanModify(comment, publicKey);
+    await this.assertCanModify(comment, publicKey, 'remove');
 
     comment.deletedAt = new Date();
     await this.commentRepository.save(comment);
@@ -136,6 +136,7 @@ export class CommentsService {
   private async assertCanModify(
     comment: Comment,
     publicKey: string,
+    action: 'update' | 'remove',
   ): Promise<void> {
     if (comment.authorWallet === publicKey) {
       return;
@@ -144,7 +145,7 @@ export class CommentsService {
     const pool = await this.poolRepository.findOne({
       where: { id: comment.poolId },
     });
-    if (pool && pool.creatorWallet === publicKey) {
+    if (action === 'remove' && pool && pool.creatorWallet === publicKey) {
       return;
     }
 
