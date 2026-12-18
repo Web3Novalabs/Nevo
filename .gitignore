@@ -51,6 +51,10 @@ dist/
 !EVENTS_REFERENCE.md
 !CONFIGURATION_BOUNDS_TESTS.md
 !docs/pools-page.md
+!docs/issue-1837-frontend-pool-creation.md
+!docs/issue-1838-contract-client-bindings.md
+!docs/issue-1839-pool-transparency-timeline.md
+!docs/issue-1840-archived-entry-restore.md
 !.github/ISSUE_TEMPLATE/bug_report.md
 !.github/ISSUE_TEMPLATE/feature_request.md
 !.github/PULL_REQUEST_TEMPLATE.md
