@@ -158,17 +158,21 @@ fn test_zero_or_negative_token_donation_rejected() {
 // (2) Addition overflow prevented
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// collected amount uses checked addition and rejects a total that would wrap.
+/// `donate_with_token` uses checked addition: a contribution that would push
+/// `collected` past i128::MAX is rejected with `AmountOverflow` (#34).
 #[test]
-#[should_panic(expected = "Collected amount overflow")]
 fn test_collected_amount_addition_overflow_rejected() {
     let env = Env::default();
     env.mock_all_auths();
     let contract_id = env.register(Contract, ());
     let client = ContractClient::new(&env, &contract_id);
 
+    let admin = Address::generate(&env);
+    client.set_admin(&admin);
+
     let donor = Address::generate(&env);
     let token = create_token(&env, 1_000i128, &donor);
+    client.set_crowdfunding_token(&admin, &token);
     let (pool_id, _) = new_pool(&env, &client, i128::MAX);
 
     // Push collected to the maximum i128 range
@@ -177,12 +181,15 @@ fn test_collected_amount_addition_overflow_rejected() {
     client.set_pool_state(&pool_id, &PoolState::Active);
 
     // Any further contribution must overflow checked_add rather than wrap
-    client.donate_with_token(&pool_id, &donor, &token, &1i128);
+    assert_eq!(
+        client.try_donate_with_token(&pool_id, &donor, &token, &1i128),
+        Err(Ok(crate::test_support::contract_err(ContractError::AmountOverflow)))
+    );
 }
 
-/// Summing milestone amounts uses checked addition and rejects overflow.
+/// Summing milestone amounts uses checked addition and rejects overflow with
+/// `AmountOverflow` (#34).
 #[test]
-#[should_panic(expected = "Milestone amount overflow")]
 fn test_milestone_sum_overflow_rejected() {
     let env = Env::default();
     env.mock_all_auths();
@@ -198,7 +205,13 @@ fn test_milestone_sum_overflow_rejected() {
 
     client.apply_to_pool(&pool_id, &student, &String::from_str(&env, "Application"));
     approve_application_for_test(&env, &contract_id, &client, pool_id, &school, &student, true);
-    client.setup_application_milestones(&pool_id, &student, &milestones);
+    // No public entrypoint sets `approved_amount`; seed it so the sum check is reached.
+    crate::test_support::seed_approved_amount(&env, &contract_id, pool_id, &student, 1_000i128);
+
+    assert_eq!(
+        client.try_setup_application_milestones(&pool_id, &student, &milestones),
+        Err(Ok(crate::test_support::contract_err(ContractError::AmountOverflow)))
+    );
 }
 
 /// In withdraw_unallocated_funds, summing locked amounts checked_add prevents overflow.
@@ -209,27 +222,28 @@ fn test_checked_add_i128_prevents_silent_wrapping() {
     assert_eq!(max.checked_add(i128::MAX), None);
 }
 
-/// Amounts above i128::MAX are rejected with the typed AmountOverflow error
-/// instead of being silently wrapped by an `as` cast.
+/// A donation that would push `collected` past i128::MAX is rejected with the
+/// typed AmountOverflow error instead of wrapping or trapping.
 #[test]
-#[should_panic(expected = "Error(Contract, #")] 
-fn test_amount_above_i128_max_rejected() {
+#[should_panic(expected = "Error(Contract, #34)")]
+fn test_donation_overflowing_collected_rejected() {
     let env = Env::default();
     env.mock_all_auths();
     let contract_id = env.register(Contract, ());
     let client = ContractClient::new(&env, &contract_id);
 
     let donor = Address::generate(&env);
-    let (pool_id, _) = new_pool(&env, &client, 1_000i128);
+    // Goal is i128::MAX so the first donation leaves the pool Active.
+    let (pool_id, _) = new_pool(&env, &client, i128::MAX);
 
-    // u128 value that does not fit in i128 must be rejected, not wrapped.
-    client.donate(&pool_id, &donor, &(i128::MAX as u128 + 1));
+    client.donate(&pool_id, &donor, &(i128::MAX - 1));
+    client.donate(&pool_id, &donor, &2i128);
 }
 
-/// A goal above i128::MAX is rejected at pool creation with AmountOverflow.
+/// A negative goal is rejected at pool creation with InvalidPoolTarget.
 #[test]
-#[should_panic(expected = "Error(Contract, #")]
-fn test_goal_above_i128_max_rejected() {
+#[should_panic(expected = "Error(Contract, #18)")]
+fn test_negative_goal_rejected() {
     let env = Env::default();
     env.mock_all_auths();
     let contract_id = env.register(Contract, ());
@@ -240,7 +254,7 @@ fn test_goal_above_i128_max_rejected() {
         &creator,
         &String::from_str(&env, "Pool"),
         &String::from_str(&env, "Test"),
-        &(i128::MAX as u128 + 1),
+        &-1i128,
         &100_000u64,
     );
 }
@@ -249,9 +263,9 @@ fn test_goal_above_i128_max_rejected() {
 // (3) Contribution sum limits
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// The largest representable u128 contribution is accepted and recorded accurately.
+/// The largest representable i128 contribution is accepted and recorded accurately.
 #[test]
-fn test_max_u128_contribution_recorded_exactly() {
+fn test_max_i128_contribution_recorded_exactly() {
     let env = Env::default();
     env.mock_all_auths();
     let contract_id = env.register(Contract, ());

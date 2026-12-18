@@ -24,7 +24,7 @@ fn test_get_pool_metadata_returns_creation_values() {
         &Address::generate(&env),
         &title,
         &description,
-        &4_000_000_000u128,
+        &4_000_000_000i128,
         &250_000u64,
     );
 
@@ -62,7 +62,7 @@ fn test_get_pool_metadata_unicode_round_trips() {
         &Address::generate(&env),
         &title,
         &description,
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &250_000u64,
     );
 
@@ -85,7 +85,7 @@ fn test_get_pool_metadata_long_description_round_trips() {
         &Address::generate(&env),
         &title,
         &description,
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &250_000u64,
     );
 
@@ -104,7 +104,7 @@ fn test_get_pool_metadata_unaffected_by_donations_and_state_changes() {
 
     let title = String::from_str(&env, "Immutable Metadata Pool");
     let description = String::from_str(&env, "Metadata must not change after donations");
-    let goal = 1_000_000_000u128;
+    let goal = 1_000_000_000i128;
     let pool_id = client.create_pool(
         &Address::generate(&env),
         &title,
@@ -119,14 +119,14 @@ fn test_get_pool_metadata_unaffected_by_donations_and_state_changes() {
 
     // Donation that does not complete the pool (state stays Active).
     let donor_a = Address::generate(&env);
-    client.donate(&pool_id, &donor_a, &400_000_000u128);
+    client.donate(&pool_id, &donor_a, &400_000_000i128);
     let (t1, d1) = client.get_pool_metadata(&pool_id);
     assert_eq!(t1, title);
     assert_eq!(d1, description);
 
     // Donation that completes the pool (collected reaches goal -> Completed).
     let donor_b = Address::generate(&env);
-    client.donate(&pool_id, &donor_b, &600_000_000u128);
+    client.donate(&pool_id, &donor_b, &600_000_000i128);
     let (t2, d2) = client.get_pool_metadata(&pool_id);
     assert_eq!(t2, title);
     assert_eq!(d2, description);

@@ -216,6 +216,10 @@ The project uses `@stellar/stellar-sdk@^13.x`. The namespace was reorganised in 
 
 If the TypeScript compiler says `has no exported member 'SorobanRpc'. Did you mean 'Soroban'?` — use `Soroban`.
 
+### stellar-cli version
+
+The contract job pins `stellar-cli` to `25.2.0` (`STELLAR_CLI_VERSION` in `.github/workflows/ci.yml`); `soroban-sdk` 28 needs v25.2.0+. Install the same version locally to build the contract and regenerate `packages/nevo-contract-client` (`npm run generate:contract-bindings`).
+
 ### NestJS version compatibility
 
 The server uses **NestJS 11**. Some `@nestjs/*` companion packages have not yet released a v11-compatible version. Always check before installing:

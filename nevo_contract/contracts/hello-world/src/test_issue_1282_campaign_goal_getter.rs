@@ -19,7 +19,7 @@ fn test_get_campaign_goal_returns_correct_goal() {
     let client = ContractClient::new(&env, &contract_id);
 
     let creator = Address::generate(&env);
-    let goal = 5_000_000_000u128;
+    let goal = 5_000_000_000i128;
 
     let campaign_id = client.create_pool(
         &creator,
@@ -52,7 +52,7 @@ fn test_get_campaign_goal_matches_creation_value() {
     let client = ContractClient::new(&env, &contract_id);
 
     let creator = Address::generate(&env);
-    let expected_goal = 1_234_567_890u128;
+    let expected_goal = 1_234_567_890i128;
 
     let campaign_id = client.create_pool(
         &creator,
@@ -82,9 +82,9 @@ fn test_get_campaign_goal_multiple_campaigns_have_independent_goals() {
     let contract_id = env.register(Contract, ());
     let client = ContractClient::new(&env, &contract_id);
 
-    let goal_a = 1_000_000u128;
-    let goal_b = 9_999_999u128;
-    let goal_c = 500_000_000_000u128;
+    let goal_a = 1_000_000i128;
+    let goal_b = 9_999_999i128;
+    let goal_c = 500_000_000_000i128;
 
     let id_a = client.create_pool(
         &Address::generate(&env),

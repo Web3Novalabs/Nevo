@@ -35,7 +35,7 @@ fn test_failed_transfer_does_not_corrupt_pool_state() {
         &creator,
         &String::from_str(&env, "Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
@@ -52,7 +52,7 @@ fn test_failed_transfer_does_not_corrupt_pool_state() {
     );
     assert_eq!(
         client.get_contribution(&pool_id, &donor),
-        0u128,
+        0i128,
         "Donor contribution must not be recorded for a failed transfer"
     );
     assert_eq!(
@@ -81,7 +81,7 @@ fn test_invalid_token_contract_fails_without_state_change() {
         &creator,
         &String::from_str(&env, "Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
@@ -92,8 +92,8 @@ fn test_invalid_token_contract_fails_without_state_change() {
     let non_token_contract = env.register(Contract, ());
     let result = client.try_donate_with_token(&pool_id, &donor, &non_token_contract, &1_000i128);
     assert!(result.is_err(), "A contract without the token interface must fail");
-    assert_eq!(client.get_pool(&pool_id).3, 0u128);
-    assert_eq!(client.get_contribution(&pool_id, &donor), 0u128);
+    assert_eq!(client.get_pool(&pool_id).3, 0i128);
+    assert_eq!(client.get_contribution(&pool_id, &donor), 0i128);
 }
 
 /// A configured token mismatch returns the contract's explicit transfer error.
@@ -113,7 +113,7 @@ fn test_configured_token_mismatch_returns_clear_error() {
         &creator,
         &String::from_str(&env, "Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
@@ -138,7 +138,7 @@ fn test_negative_donation_amount_rejected() {
         &creator,
         &String::from_str(&env, "Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
@@ -177,7 +177,7 @@ fn test_withdraw_unallocated_funds_with_no_surplus_fails() {
         &creator,
         &String::from_str(&env, "Empty Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
@@ -205,12 +205,13 @@ fn test_claim_beyond_collected_funds_fails() {
         &creator,
         &String::from_str(&env, "Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &creator,
         &100_000u64,
     );
     client.donate_with_token(&pool_id, &donor, &token, &1_000i128);
-    client.set_application_status(&creator, &pool_id, &student, &String::from_str(&env, "Approved"));
+    client.apply_to_pool(&pool_id, &student, &String::from_str(&env, "application"));
+    client.set_application_status(&creator, &pool_id, &student, &ApplicationStatus::Approved);
 
     // Pool holds 1_000; claiming 5_000 must be rejected.
     client.claim_funds(&student, &pool_id, &5_000i128, &token);

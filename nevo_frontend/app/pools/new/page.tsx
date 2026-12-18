@@ -13,6 +13,8 @@ import { useNotificationStore } from '@/src/store/notificationStore';
 import { env } from '@/lib/env';
 
 import {
+  POOL_LIMITS,
+  utf8ByteLength,
   validateFormData,
   validateImageFile,
 } from '@/lib/pool-creation-validation';
@@ -507,7 +509,6 @@ function Step1({ form, errors, onChange, onNext }: Step1Props) {
             value={form.title}
             onChange={(e) => onChange('title', e.target.value)}
             placeholder="e.g. Clean Water Initiative"
-            maxLength={100}
             aria-describedby={errors.title ? 'title-error' : undefined}
             className={inputClass(!!errors.title)}
           />
@@ -525,14 +526,13 @@ function Step1({ form, errors, onChange, onNext }: Step1Props) {
             onChange={(e) => onChange('description', e.target.value)}
             placeholder="Describe your campaign in detail..."
             rows={4}
-            maxLength={1000}
             aria-describedby={
               errors.description ? 'description-error' : undefined
             }
             className={inputClass(!!errors.description)}
           />
           <p className="mt-1 text-right text-xs text-[var(--color-text-muted)]">
-            {form.description.length}/1000
+            {utf8ByteLength(form.description)}/{POOL_LIMITS.DESCRIPTION_MAX_BYTES}
           </p>
         </Field>
 
