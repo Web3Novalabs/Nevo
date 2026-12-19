@@ -5,9 +5,11 @@ import { BackToTopButton } from '@/components';
 import { EmptyState } from '@/components/EmptyState';
 import { useDonationsStore, Donation } from '@/src/store';
 import { CopyButton } from '@/components/CopyButton';
-import { fetchMyDonations } from '@/lib/api-client';
+import { fetchMyDonations, fetchPools } from '@/lib/api-client';
+import { buildDonationsCsv } from '@/lib/donations-csv';
 
 const PAGE_SIZE = 8;
+const API_PAGE_SIZE = 100;
 
 function formatDate(iso: string) {
   return new Date(iso).toLocaleDateString('en-US', {
@@ -15,20 +17,6 @@ function formatDate(iso: string) {
     month: 'short',
     day: 'numeric',
   });
-}
-
-function formatTime(iso: string) {
-  return new Date(iso).toLocaleTimeString('en-US', {
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-}
-
-function csvEscape(val: string) {
-  if (val.includes(',') || val.includes('\n') || val.includes('"')) {
-    return '"' + val.replace(/"/g, '""') + '"';
-  }
-  return val;
 }
 
 export default function DonationsPage() {
@@ -41,6 +29,8 @@ export default function DonationsPage() {
   const [sortBy, setSortBy] = useState<'date' | 'amount'>('date');
   const [sortDir, setSortDir] = useState<'desc' | 'asc'>('desc');
   const [loading, setLoading] = useState(true);
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState('');
 
   useEffect(() => {
     fetchMyDonations()
@@ -50,7 +40,7 @@ export default function DonationsPage() {
             addDonation({
               id: d.id,
               poolId: d.poolId,
-              poolName: d.poolTitle,
+              poolName: d.poolTitle ?? d.poolId,
               amount: d.amount,
               asset: d.asset as 'XLM' | 'USDC',
               txHash: d.txHash,
@@ -103,43 +93,90 @@ export default function DonationsPage() {
     setPage(1);
   }
 
-  function exportCSV() {
-    const rows = [
-      [
-        'Pool ID',
-        'Pool Name',
-        'Amount',
-        'Asset',
-        'Date',
-        'Time',
-        'TxHash',
-        'Status',
-      ],
-    ];
-    for (const d of filtered) {
-      rows.push([
-        d.poolId,
-        d.poolName,
-        d.amount,
-        d.asset,
-        formatDate(d.timestamp),
-        formatTime(d.timestamp),
-        d.txHash,
-        d.status,
-      ]);
+  async function exportCSV() {
+    setExporting(true);
+    setExportError('');
+
+    try {
+      const firstPage = await fetchMyDonations({
+        page: 1,
+        limit: API_PAGE_SIZE,
+      });
+      const donations = [...firstPage.data];
+      const pageCount = Math.ceil(firstPage.total / firstPage.limit);
+
+      for (let pageNumber = 2; pageNumber <= pageCount; pageNumber += 1) {
+        const pageResult = await fetchMyDonations({
+          page: pageNumber,
+          limit: API_PAGE_SIZE,
+        });
+        donations.push(...pageResult.data);
+      }
+
+      const poolTitles = new Map(
+        history
+          .filter(
+            (donation) =>
+              donation.poolName && donation.poolName !== donation.poolId
+          )
+          .map((donation) => [donation.poolId, donation.poolName])
+      );
+      donations.forEach((donation) => {
+        if (donation.poolTitle) {
+          poolTitles.set(donation.poolId, donation.poolTitle);
+        }
+      });
+      const missingPoolIds = new Set(
+        donations
+          .map((donation) => donation.poolId)
+          .filter((poolId) => !poolTitles.get(poolId))
+      );
+      if (missingPoolIds.size > 0) {
+        const firstPoolPage = await fetchPools({ page: 1, limit: 100 });
+        const poolPageCount = Math.ceil(
+          firstPoolPage.total / firstPoolPage.limit
+        );
+
+        for (
+          let pageNumber = 1;
+          pageNumber <= poolPageCount && missingPoolIds.size > 0;
+          pageNumber += 1
+        ) {
+          const poolPage =
+            pageNumber === 1
+              ? firstPoolPage
+              : await fetchPools({ page: pageNumber, limit: 100 });
+          poolPage.data.forEach((pool) => {
+            if (missingPoolIds.has(pool.contractPoolId)) {
+              poolTitles.set(pool.contractPoolId, pool.title);
+              missingPoolIds.delete(pool.contractPoolId);
+            }
+          });
+        }
+      }
+
+      const csv = buildDonationsCsv(
+        donations.map((donation) => ({
+          ...donation,
+          poolTitle: poolTitles.get(donation.poolId) ?? '',
+        }))
+      );
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = 'donations-history.csv';
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      setExportError(
+        error instanceof Error ? error.message : 'Failed to export donations.'
+      );
+    } finally {
+      setExporting(false);
     }
-    const csv = rows
-      .map((r) => r.map((c) => csvEscape(String(c))).join(','))
-      .join('\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'donations-history.csv';
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
   }
 
   const hasActiveFilters = search || dateFrom || dateTo;
@@ -243,12 +280,18 @@ export default function DonationsPage() {
             <div className="flex gap-2">
               <button
                 onClick={exportCSV}
-                className="rounded-xl border border-[var(--color-border)] px-3 py-2 text-sm"
+                disabled={exporting}
+                className="rounded-xl border border-[var(--color-border)] px-3 py-2 text-sm disabled:opacity-50"
               >
-                Export CSV
+                {exporting ? 'Exporting…' : 'Export CSV'}
               </button>
             </div>
           </div>
+          {exportError && (
+            <p className="mb-3 text-sm text-red-600" role="alert">
+              {exportError}
+            </p>
+          )}
 
           {paginated.length === 0 ? (
             <EmptyState
