@@ -22,7 +22,6 @@ import {
   deletePoolComment,
 } from '@/lib/api-client';
 import { signTransaction } from '@/lib/stellar';
-import { NETWORK_PASSPHRASE } from '@/lib/env';
 
 // Testnet XLM native contract address (same as api-client)
 const TESTNET_XLM_CONTRACT =
@@ -112,9 +111,7 @@ function PoolDetailPageContent() {
       const { unsignedXdr } = await withdrawPool(pool.id);
 
       setWithdrawStep('signing');
-      const signedTxXdr = await signTransaction(unsignedXdr, {
-        networkPassphrase: NETWORK_PASSPHRASE,
-      });
+      const signedTxXdr = await signTransaction(unsignedXdr);
 
       setWithdrawStep('submitting');
       await submitSignedXdr(signedTxXdr);
@@ -155,9 +152,7 @@ function PoolDetailPageContent() {
       setIsClosing(true);
       const { unsignedXdr } = await closePool(pool.id);
 
-      const signedTxXdr = await signTransaction(unsignedXdr, {
-        networkPassphrase: NETWORK_PASSPHRASE,
-      });
+      const signedTxXdr = await signTransaction(unsignedXdr);
 
       await submitSignedXdr(signedTxXdr);
       notify({ type: 'success', title: 'Pool closed successfully' });

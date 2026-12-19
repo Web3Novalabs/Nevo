@@ -8,7 +8,7 @@ import ConnectWallet from '@/components/ConnectWallet';
 import { WalletAddress } from '@/components/WalletAddress';
 import ProtectedRoute from '@/components/ProtectedRoute';
 import { toast } from '@/components/Toast';
-import { useXdrTransaction } from '@/src/hooks/useXdrTransaction';
+import { useXdrTransaction } from '@/hooks/useXdrTransaction';
 import type { Pool } from '@/src/store/poolsStore';
 import {
   fetchCreatorPools,
@@ -19,9 +19,7 @@ import {
 } from '@/lib/api-client';
 
 type ActionModal =
-  | { type: 'withdraw'; pool: Pool }
-  | { type: 'archive'; pool: Pool }
-  | null;
+  { type: 'withdraw'; pool: Pool } | { type: 'archive'; pool: Pool } | null;
 
 function DashboardPageContent() {
   const { publicKey, loading, initialize } = useWalletStore();
@@ -31,14 +29,19 @@ function DashboardPageContent() {
   const [actionModal, setActionModal] = useState<ActionModal>(null);
   const [confirming, setConfirming] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-  const { signAndSubmit } = useXdrTransaction();
+  const { submit } = useXdrTransaction();
+  const signAndSubmit = useCallback(
+    (unsignedXdr: string) =>
+      submit(() => Promise.resolve(unsignedXdr), submitSignedXdr),
+    [submit]
+  );
 
   const loadPools = useCallback(async () => {
     if (!publicKey) return;
     setLoadingPools(true);
     setError(null);
     try {
-      const data = await fetchCreatorPools(publicKey);
+      const { data } = await fetchCreatorPools(publicKey);
       setPools(data ?? []);
     } catch (err) {
       const message =
@@ -57,16 +60,13 @@ function DashboardPageContent() {
 
   useEffect(() => {
     if (!publicKey) return;
-    void loadPools();
+    void Promise.resolve().then(loadPools);
   }, [publicKey, loadPools]);
 
   // ── Summary metrics ────────────────────────────────────────────────────
   const totalRaised = pools.reduce((s, p) => s + p.raised, 0);
   const activePools = pools.filter((p) => p.status === 'Active').length;
-  const totalContributors = pools.reduce(
-    (s, p) => s + (p.donorCount ?? 0),
-    0
-  );
+  const totalContributors = pools.reduce((s, p) => s + (p.donorCount ?? 0), 0);
 
   // ── Bulk selection helpers ─────────────────────────────────────────────
   const allSelected = pools.length > 0 && selectedIds.size === pools.length;

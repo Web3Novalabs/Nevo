@@ -26,7 +26,6 @@ import {
 import type { Request } from 'express';
 import { PoolsService } from './pools.service.js';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard.js';
-import { ContractService } from '../contract/contract.service.js';
 import { CreatePoolDto } from './dto/create-pool.dto.js';
 import { DonatePoolDto } from './dto/donate-pool.dto.js';
 import { FilterPoolsDto } from './dto/filter-pools.dto.js';
@@ -47,10 +46,7 @@ interface JwtPayload {
 @ApiTags('pools')
 @Controller('pools')
 export class PoolsController {
-  constructor(
-    private readonly poolsService: PoolsService,
-    private readonly contractService: ContractService,
-  ) {}
+  constructor(private readonly poolsService: PoolsService) {}
 
   @ApiOperation({
     summary: 'Get a single pool',
@@ -202,10 +198,9 @@ export class PoolsController {
     const pool = await this.poolsService.findByContractId(String(id));
     if (!pool) throw new NotFoundException('Pool not found');
 
-    const unsignedXdr = await this.contractService.buildDonateTransaction(
+    const { unsignedXdr } = await this.poolsService.buildDonateTx(
+      pool,
       req.user.publicKey,
-      id,
-      pool.tokenAddress,
       String(dto.amount),
     );
     return { unsignedXdr };

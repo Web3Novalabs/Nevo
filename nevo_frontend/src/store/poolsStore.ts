@@ -15,6 +15,7 @@ export interface Pool {
   status: PoolStatus;
   target: number;
   raised: number;
+  donorCount?: number;
   imageColor: string;
   creator?: string;
   createdAt?: string;

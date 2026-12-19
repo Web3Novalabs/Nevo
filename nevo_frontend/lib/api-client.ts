@@ -8,15 +8,10 @@ import {
   parseRetryAfterHeader,
   resolveRateLimitOptions,
 } from './rate-limit';
-import type {
-  ApiPool,
-  ApiDonation,
-  ApiUser,
-  PaginatedResponse,
-} from './api-types';
+import type { ApiDonation, ApiUser, PaginatedResponse } from './api-types';
 import type { paths } from './api-types';
 import { env, validatePublicEnv } from './env';
-import { clearAuth, getToken } from './jwt-storage';
+import { clearAuth, getToken, setToken } from './jwt-storage';
 import { toast } from '../components/Toast';
 
 validatePublicEnv();
@@ -32,44 +27,45 @@ export type ApiPath = keyof paths;
 
 type PathItem<Path extends ApiPath> = paths[Path];
 
-type OperationFor<
-  Path extends ApiPath,
-  Method extends Lowercase<HttpMethod>,
-> = PathItem<Path> extends Record<Method, infer Operation> ? Operation : never;
+type OperationFor<Path extends ApiPath, Method extends Lowercase<HttpMethod>> =
+  PathItem<Path> extends Record<Method, infer Operation> ? Operation : never;
 
 /** JSON request body for a given path + method (never if none declared). */
 export type ApiRequestBody<
   Path extends ApiPath,
   Method extends Lowercase<HttpMethod>,
-> = OperationFor<Path, Method> extends {
-  requestBody: { content: { 'application/json': infer Body } };
-}
-  ? Body
-  : never;
+> =
+  OperationFor<Path, Method> extends {
+    requestBody: { content: { 'application/json': infer Body } };
+  }
+    ? Body
+    : never;
 
 /** JSON response body for a given path + method (never if none declared). */
 export type ApiResponseBody<
   Path extends ApiPath,
   Method extends Lowercase<HttpMethod>,
-> = OperationFor<Path, Method> extends {
-  responses: { 200: { content: { 'application/json': infer Body } } };
-}
-  ? Body
-  : OperationFor<Path, Method> extends {
-        responses: { 201: { content: { 'application/json': infer Body } } };
-      }
+> =
+  OperationFor<Path, Method> extends {
+    responses: { 200: { content: { 'application/json': infer Body } } };
+  }
     ? Body
-    : never;
+    : OperationFor<Path, Method> extends {
+          responses: { 201: { content: { 'application/json': infer Body } } };
+        }
+      ? Body
+      : never;
 
 /** Query parameters for a given path + method. */
 export type ApiQueryParams<
   Path extends ApiPath,
   Method extends Lowercase<HttpMethod>,
-> = OperationFor<Path, Method> extends {
-  parameters: { query?: infer Query };
-}
-  ? Query
-  : never;
+> =
+  OperationFor<Path, Method> extends {
+    parameters: { query?: infer Query };
+  }
+    ? Query
+    : never;
 
 export interface RequestConfig extends Omit<RequestInit, 'method' | 'body'> {
   params?: Record<string, string | number | boolean | undefined>;
@@ -640,9 +636,13 @@ apiClient.addResponseInterceptor((response) => {
 export function updateProfile(
   displayName: string
 ): Promise<ApiResponseBody<'/users/me', 'patch'>> {
-  return apiClient.typedPatch('/users/me', { displayName }, {
-    requireAuth: true,
-  });
+  return apiClient.typedPatch(
+    '/users/me',
+    { displayName },
+    {
+      requireAuth: true,
+    }
+  );
 }
 
 export type CreatePoolPayload = ApiRequestBody<'/pools', 'post'>;
@@ -664,12 +664,6 @@ export function fetchPoolDonations(
     `/pools/${poolId}/donations`,
     params ? { params } : undefined
   );
-}
-
-export function fetchCreatorPools(publicKey: string): Promise<ApiPool[]> {
-  return apiClient.get<ApiPool[]>('/pools', {
-    params: { creator: publicKey },
-  });
 }
 
 export interface TransactionQueryParams {
@@ -752,7 +746,11 @@ export function donate(
 export function submitSignedXdr(
   xdr: string
 ): Promise<ApiResponseBody<'/transactions/submit', 'post'>> {
-  return apiClient.typedPost('/transactions/submit', { xdr }, { requireAuth: true });
+  return apiClient.typedPost(
+    '/transactions/submit',
+    { xdr },
+    { requireAuth: true }
+  );
 }
 
 export function verifyAuthSignature(
@@ -769,9 +767,7 @@ export function verifyAuthSignature(
 
 export type AuthChallenge = ApiResponseBody<'/auth/challenge', 'get'>;
 
-export function fetchAuthChallenge(
-  publicKey: string
-): Promise<AuthChallenge> {
+export function fetchAuthChallenge(publicKey: string): Promise<AuthChallenge> {
   return apiClient.typedGet('/auth/challenge', {
     params: { publicKey },
     requireAuth: false,
@@ -781,10 +777,10 @@ export function fetchAuthChallenge(
 
 // ─── Pool comments ──────────────────────────────────────────────────────────
 
-export type PoolComment = ApiResponseBody<'/pools/{id}/comments', 'get'> extends
-  (infer Item)[]
-  ? Item
-  : never;
+export type PoolComment =
+  ApiResponseBody<'/pools/{id}/comments', 'get'> extends (infer Item)[]
+    ? Item
+    : never;
 
 export type CreateCommentPayload = ApiRequestBody<
   '/pools/{id}/comments',
@@ -811,13 +807,18 @@ export function createPoolComment(
   return apiClient.typedPost(
     `/pools/${poolId}/comments` as '/pools/{id}/comments',
     payload,
+    { requireAuth: true }
+  );
+}
+
 // ─── Comments ────────────────────────────────────────────────────────────────
 
 export interface ApiComment {
   id: string;
   poolId: number;
-  authorWallet: string;
-  text: string;
+  authorWallet: string | null;
+  text: string | null;
+  deleted?: boolean;
   parentId: string | null;
   createdAt: string;
   updatedAt: string;
@@ -828,6 +829,7 @@ export interface ApiComment {
 export interface CommentThread {
   data: ApiComment[];
   total: number;
+  totalWithReplies?: number;
   page: number;
   limit: number;
 }
@@ -874,6 +876,8 @@ export function deletePoolComment(
     `/pools/${poolId}/comments/${commentId}` as '/pools/{id}/comments/{commentId}',
     { requireAuth: true }
   );
+}
+
 export function updateComment(
   poolId: string | number,
   commentId: string,

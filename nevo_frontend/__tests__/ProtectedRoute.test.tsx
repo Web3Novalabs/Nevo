@@ -19,7 +19,7 @@ describe('ProtectedRoute', () => {
     jest.clearAllMocks();
   });
 
-  it('redirects unauthenticated users to /login with a from query param', () => {
+  it('redirects unauthenticated users to /login with the return path', () => {
     (useWalletStore as unknown as jest.Mock).mockReturnValue({
       isAuthenticated: false,
       loading: false,
@@ -33,7 +33,9 @@ describe('ProtectedRoute', () => {
     );
 
     expect(screen.queryByTestId('protected-content')).not.toBeInTheDocument();
-    expect(mockPush).toHaveBeenCalledWith('/login?from=%2Fdashboard');
+    expect(mockPush).toHaveBeenCalledWith(
+      '/login?next=%2Fdashboard&from=%2Fdashboard'
+    );
   });
 
   it('includes a next query param so the login page can redirect back after login', () => {

@@ -4,17 +4,17 @@ import {
   getPublicKey,
   connect,
   disconnect,
+  selectWallet,
   signWithWallet,
+  type WalletId,
 } from '@/app/stellar-wallets-kit';
-import { clearAuth, getStoredAccessToken, setStoredAccessToken } from '@/lib/jwt-storage';
-import { getAccountBalances, AccountBalances } from '@/lib/stellar';
+import { clearToken, getToken, setToken } from '@/lib/jwt-storage';
+import { getAccountBalances, type AccountBalances } from '@/lib/stellar';
 import { fetchAuthChallenge, verifyAuthSignature } from '@/lib/api-client';
 
-/**
- * Decode the `exp` claim (seconds since epoch) from a JWT payload.
- * Returns `null` when the token is malformed or has no numeric `exp`.
- */
-export function getTokenExpiry(token: string | null | undefined): number | null {
+export function getTokenExpiry(
+  token: string | null | undefined
+): number | null {
   if (!token) return null;
   const parts = token.split('.');
   if (parts.length < 2) return null;
@@ -31,11 +31,9 @@ export function getTokenExpiry(token: string | null | undefined): number | null 
   }
 }
 
-/** A token is valid only if it has an `exp` in the future. */
 export function isTokenValid(token: string | null | undefined): boolean {
   const exp = getTokenExpiry(token);
-  if (exp === null) return false;
-  return exp * 1000 > Date.now();
+  return exp !== null && exp * 1000 > Date.now();
 }
 
 let logoutTimer: ReturnType<typeof setTimeout> | null = null;
@@ -51,22 +49,23 @@ interface WalletState {
   publicKey: string | null;
   accessToken: string | null;
   balances: AccountBalances | null;
-  selectedWalletId: string | null;
+  selectedWalletId: WalletId | null;
   loading: boolean;
   isAuthenticated: boolean;
-  /** True when the session ended because the token expired (prompt re-auth). */
   reauthRequired: boolean;
-  connectWallet: (onSuccess?: () => void) => Promise<void>;
+  error: string | null;
+  connectWallet: (
+    walletIdOrOnSuccess?: WalletId | (() => void),
+    onSuccess?: () => void
+  ) => Promise<void>;
   disconnectWallet: () => Promise<void>;
   refreshBalances: () => Promise<void>;
   initialize: () => Promise<void>;
   setAccessToken: (token: string) => void;
-  /** Clear auth state after expiry and surface the re-auth prompt. */
   handleTokenExpiry: () => void;
-  /** Dismiss the re-auth prompt without re-authenticating. */
   dismissReauth: () => void;
+  clearAuth: () => void;
 }
-=======
 
 export const useWalletStore = create<WalletState>()(
   persist(
@@ -78,75 +77,94 @@ export const useWalletStore = create<WalletState>()(
       loading: true,
       isAuthenticated: false,
       reauthRequired: false,
+      error: null,
 
       initialize: async () => {
-        const { selectedWalletId } = get();
-        const key = await getPublicKey(selectedWalletId ?? undefined);
-        if (key) {
-          const balances = await getAccountBalances(key);
-          const accessToken = getStoredAccessToken();
-          const accessToken = get().accessToken ?? getToken();
-          const valid = isTokenValid(accessToken);
-          if (valid && accessToken) {
-            get().setAccessToken(accessToken);
+        try {
+          const key = await getPublicKey();
+          const balances = key ? await getAccountBalances(key) : null;
+          const token = getToken();
+          const valid = isTokenValid(token);
+
+          if (token && valid) {
+            get().setAccessToken(token);
           } else {
             clearLogoutTimer();
-            if (accessToken) clearToken();
+            if (token) clearToken();
           }
+
           set({
             publicKey: key,
             balances,
-            accessToken: valid ? accessToken : null,
             loading: false,
-            isAuthenticated: valid,
-            reauthRequired: !!accessToken && !valid,
+            isAuthenticated: !!key && valid,
+            accessToken: valid ? token : null,
+            reauthRequired: !!key && !!token && !valid,
           });
-        } else {
-          clearLogoutTimer();
-          set({ loading: false, isAuthenticated: false, reauthRequired: false });
+        } catch (err) {
+          set({
+            loading: false,
+            error:
+              err instanceof Error
+                ? err.message
+                : 'Wallet initialization failed',
+          });
         }
       },
 
-      connectWallet: async (onSuccess) => {
-        await connect(async (walletId) => {
-          const key = await getPublicKey(walletId);
-          if (key) {
+      connectWallet: async (walletIdOrOnSuccess, onSuccess) => {
+        const walletId =
+          typeof walletIdOrOnSuccess === 'string' ? walletIdOrOnSuccess : null;
+        const callback =
+          typeof walletIdOrOnSuccess === 'function'
+            ? walletIdOrOnSuccess
+            : onSuccess;
+
+        set({ loading: true, error: null });
+        try {
+          if (walletId) {
+            selectWallet(walletId);
+            set({ selectedWalletId: walletId });
+          }
+
+          await connect(async () => {
+            const key = await getPublicKey();
+            if (!key)
+              throw new Error('Could not get the connected wallet address');
+
             const balances = await getAccountBalances(key);
             const { nonce } = await fetchAuthChallenge(key);
-            const signature = await signWithWallet(nonce, walletId);
+            const signature = await signWithWallet(nonce);
             const { accessToken } = await verifyAuthSignature(
               key,
               nonce,
               signature
             );
-            setStoredAccessToken(accessToken);
+
             set({
               publicKey: key,
               balances,
-              accessToken,
-              isAuthenticated: !!getStoredAccessToken(),
+              loading: false,
               selectedWalletId: walletId ?? get().selectedWalletId,
-              isAuthenticated: true,
             });
-            set({ publicKey: key, balances });
             get().setAccessToken(accessToken);
-            onSuccess?.();
-          }
-        });
+            callback?.();
+          });
+        } catch (err) {
+          set({
+            loading: false,
+            error:
+              err instanceof Error
+                ? err.message
+                : 'Wallet authentication failed',
+          });
+          throw err;
+        }
       },
 
       disconnectWallet: async () => {
         await disconnect();
-        clearAuth();
-        clearLogoutTimer();
-        set({
-          publicKey: null,
-          accessToken: null,
-          balances: null,
-          selectedWalletId: null,
-          isAuthenticated: false,
-          reauthRequired: false,
-        });
+        get().clearAuth();
       },
 
       refreshBalances: async () => {
@@ -156,15 +174,9 @@ export const useWalletStore = create<WalletState>()(
         set({ balances });
       },
 
-      setAccessToken: (token: string) => {
-        setStoredAccessToken(token);
-        set({
-          accessToken: token,
-          isAuthenticated: !!get().publicKey && !!getStoredAccessToken(),
+      setAccessToken: (token) => {
         clearLogoutTimer();
-        const exp = getTokenExpiry(token);
-        const valid = isTokenValid(token);
-        if (!valid) {
+        if (!isTokenValid(token)) {
           clearToken();
           set({
             accessToken: null,
@@ -173,18 +185,21 @@ export const useWalletStore = create<WalletState>()(
           });
           return;
         }
+
         setToken(token);
+        const exp = getTokenExpiry(token);
         set({
           accessToken: token,
           isAuthenticated: !!get().publicKey,
           reauthRequired: false,
+          error: null,
         });
+
         if (exp !== null) {
-          const delay = Math.max(0, exp * 1000 - Date.now());
-          logoutTimer = setTimeout(() => {
-            logoutTimer = null;
-            get().handleTokenExpiry();
-          }, delay);
+          logoutTimer = setTimeout(
+            () => get().handleTokenExpiry(),
+            Math.max(0, exp * 1000 - Date.now())
+          );
         }
       },
 
@@ -198,31 +213,39 @@ export const useWalletStore = create<WalletState>()(
         });
       },
 
-      dismissReauth: () => {
-        set({ reauthRequired: false });
+      dismissReauth: () => set({ reauthRequired: false }),
+
+      clearAuth: () => {
+        clearLogoutTimer();
+        clearToken();
+        set({
+          publicKey: null,
+          accessToken: null,
+          balances: null,
+          selectedWalletId: null,
+          isAuthenticated: false,
+          reauthRequired: false,
+          error: null,
+        });
       },
     }),
     {
       name: 'nevo-wallet',
       partialize: (state) => ({
         publicKey: state.publicKey,
-        balances: state.balances,
-        accessToken: state.accessToken,
         selectedWalletId: state.selectedWalletId,
-        isAuthenticated: state.isAuthenticated,
       }),
       onRehydrateStorage: () => (state) => {
-        // Never trust a persisted `isAuthenticated`; re-derive from the token.
         if (!state) return;
-        const valid = isTokenValid(state.accessToken);
-        if (valid && state.accessToken) {
-          state.setAccessToken(state.accessToken);
+        const token = getToken();
+        if (token && isTokenValid(token)) {
+          state.setAccessToken(token);
         } else {
           clearLogoutTimer();
-          if (state.accessToken) clearToken();
+          if (token) clearToken();
           state.accessToken = null;
           state.isAuthenticated = false;
-          state.reauthRequired = !!state.publicKey && !!state.accessToken;
+          state.reauthRequired = !!state.publicKey && !!token;
         }
       },
     }
