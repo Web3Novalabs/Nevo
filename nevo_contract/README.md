@@ -513,6 +513,11 @@ All contract errors are defined in `ContractError` enum with numeric codes. The 
 | 12 | `PoolNotExpired` | Pool deadline has not passed |
 | 13 | `NoContributionToRefund` | Donor has no contribution to refund |
 | 14 | `SchoolNotRegistered` | School is not registered |
+| 15 | `EmergencyWithdrawalAlreadyRequested` | Emergency withdrawal already pending for this pool |
+| 16 | `EmergencyWithdrawalNotRequested` | No emergency withdrawal pending for this pool |
+| 17 | `InsufficientPoolFunds` | Amount exceeds the pool's remaining `collected` balance |
+| 18 | `EmergencyRequesterNotAdmin` | Requesting admin was rotated out before execution |
+| 19 | `InvalidAmount` | Amount must be positive |
 
 ---
 
@@ -537,6 +542,7 @@ The contract emits events for all state-changing operations, enabling real-time 
 | Donation Refund | `don_refnd` | (refund operations) |
 | Deadline Set | `ddln_set` | (deadline setting) |
 | Pool State Set | `pool_stat` | (state changes) |
+| Emergency Withdrawal Cancelled | `emrg_cncl` | `cancel_emergency_withdraw()` |
 | School Registered | `schl_reg` | `register_school()` |
 | Admin Set | `admin_set` | `set_admin()` |
 | Contract Paused | `paused` | `pause()` |
@@ -760,6 +766,7 @@ Key configuration values defined in the contract:
 | `MAX_DESCRIPTION_LENGTH` | 500 | Max characters in pool description |
 | `MAX_URL_LENGTH` | 256 | Max characters for URL fields |
 | `MAX_IMAGE_HASH_LENGTH` | 64 | Max characters for image hash |
+| `GRACE_PERIOD_SECS` | 86400 | 24-hour grace period before an emergency withdrawal can execute |
 | `GRACE_PERIOD_SECS` | 86400 | 24-hour grace period (legacy, seconds) |
 | `REFUND_GRACE_PERIOD_LEDGERS` | 17280 | ~24 hours in ledger blocks; grace period applied to the refund window |
 
@@ -823,6 +830,9 @@ Potential improvements tracked in GitHub issues:
 - `pool_deadline >= application_deadline` is enforced; contradictory deadlines are rejected
 - Pools without an explicit refund deadline become refundable at `application_deadline + REFUND_GRACE_PERIOD_LEDGERS`
 - Grace periods prevent manipulation of refund eligibility
+- Emergency withdrawals pause the pool while pending, can be cancelled by the admin, pay out only to the current admin, and are capped at the pool's own `collected` balance; executing one moves the pool to `Cancelled` (no further donations or claims)
+- After an emergency withdrawal, donors may still use `refund_donation()` under the usual deadline rules, but only while their full contribution fits in what is left in the pool; if the pool was emptied, refunds fail with `InsufficientPoolFunds` and must be settled off-chain by the admin who received the funds
+- Deterministic timestamp helpers used in testing
 - Deterministic ledger helpers used in testing
 
 ### Token Handling

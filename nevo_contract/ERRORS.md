@@ -35,6 +35,11 @@ These errors are encoded as numeric codes and returned via `env.panic_with_error
 | 12 | `PoolNotExpired` | 422 | Pool deadline (or its refund grace period) has not passed |
 | 13 | `NoContributionToRefund` | 404 | Donor has no recorded contribution to refund |
 | 14 | `SchoolNotRegistered` | 404 | School address is not registered in the system |
+| 15 | `EmergencyWithdrawalAlreadyRequested` | 409 | An emergency withdrawal is already pending for the pool |
+| 16 | `EmergencyWithdrawalNotRequested` | 404 | No emergency withdrawal is pending for the pool |
+| 17 | `InsufficientPoolFunds` | 422 | Amount exceeds the pool's own remaining `collected` balance |
+| 18 | `EmergencyRequesterNotAdmin` | 403 | The admin who requested the emergency withdrawal has since been replaced |
+| 19 | `InvalidAmount` | 400 | Amount must be strictly positive |
 | 15 | `PoolAlreadyClosed` | 409 | Attempted to close a pool that is already closed |
 | 20 | `InvalidClaimAmount` | 400 | Claim amount is zero or negative |
 | 21 | `ApplicationStatusNotFound` | 404 | Student has no application status record for this pool; student must apply first |
@@ -393,61 +398,39 @@ try {
 
 ---
 
-#### `PoolAlreadyClosed` (Code 15)
+#### Emergency withdrawal errors (Codes 15–19)
 
 **Raised by:**
-- `close_pool()` - Pool has already been closed
+- `request_emergency_withdraw()` - `InvalidAmount` (amount ≤ 0), `EmergencyWithdrawalAlreadyRequested` (a request is already pending), `InsufficientPoolFunds` (amount > pool `collected`)
+- `execute_emergency_withdraw()` - `EmergencyWithdrawalNotRequested`, `EmergencyRequesterNotAdmin` (admin rotated after the request)
+- `cancel_emergency_withdraw()` - `EmergencyWithdrawalNotRequested`
+- `refund_donation()` - `InsufficientPoolFunds` (contribution exceeds what is left in the pool, e.g. after an emergency withdrawal)
 
-**Meaning:** The pool's `is_closed` flag is already set, so it cannot be closed a second time.
-
----
-
-#### `TokenTransferFailed` (Code 28)
-
-**Raised by:**
-- Any operation that moves tokens via the configured crowdfunding token (e.g. `donate()`, `claim_funds()`, `request_refund()`, `withdraw_unallocated_funds()`, `claim_protocol_fees()`) when the underlying token transfer returns an error.
-
-**Meaning:** The contract invoked the token contract's transfer and the transfer did not succeed. Common causes: insufficient balance or allowance on the source account, a frozen or deauthorized token holder, or a misconfigured token address. The transaction is rolled back, so no partial state change persists.
-
-**Frontend Handling:**
-```javascript
-try {
-  await contract.donate(poolId, donor, amount);
-} catch (e) {
-  if (e.errorCode === 28) {
-    showError("Token transfer failed. Check your balance and token authorization, then retry.");
-  }
-}
-```
-
-**Server Handling:** Treat as a client/account-level failure (HTTP 502 analogy). Log the token address, source account and amount; do not blindly retry — surface the failure to the caller.
-
----
-
-#### `InvalidTokenAddress` (Code 29)
-
-**Raised by:**
-- `set_crowdfunding_token()` - The supplied token address is not a valid contract address (e.g. malformed or not a contract).
-
-**Meaning:** The token address passed to the contract cannot be used as a token contract. Verify the address is a deployed token contract on the same network.
-
-**Frontend Handling:**
-```javascript
-try {
-  await contract.setCrowdfundingToken(admin, tokenAddress);
-} catch (e) {
-  if (e.errorCode === 29) {
-    showError("That token address is invalid. Double-check the contract ID and network.");
-  }
-}
-```
-
-**Server Handling:** Treat as a validation error (HTTP 400 analogy). Validate the address format before submitting the transaction.
+**Meaning:** A pending request pauses the pool. Executing it moves the pool to `Cancelled` and withdraws at most the pool's own `collected` balance. If the admin changed after the request, the new admin must `cancel_emergency_withdraw()` and request again. After an emergency withdrawal, donors can be refunded on-chain only from what is left in the pool.
 
 ---
 
 ## String Panic Messages
 
+These are ad-hoc panic messages (not part of the `#[contracterror]` enum). While they should be replaced with typed errors over time, integrators should be aware of them as they may be encountered in production.
+
+### Error Catalogue
+
+| Panic Message | Function | Cause | Resolution |
+|---------------|----------|-------|-----------|
+| `"Description exceeds maximum length"` | `create_pool()` | Pool description > 500 characters | Shorten description to ≤ 500 characters |
+| `"Milestones required"` | `setup_application_milestones()` | Empty milestones vector provided | Provide at least one milestone |
+| `"Milestone total must equal pool goal"` | `setup_application_milestones()` | Sum of milestone amounts ≠ pool goal | Ensure milestone amounts sum to exactly pool goal |
+| `"No surplus to withdraw"` | `withdraw_unallocated_funds()` | No unallocated funds (surplus = 0) | Check pool has unallocated funds before withdrawing |
+| `"Claim amount must be positive"` | `claim_funds()` | Claim amount ≤ 0 | Use a positive claim amount |
+| `"Application status not found"` | `claim_funds()` | Student has no application status record | Student must apply to pool first |
+| `"Application is not approved"` | `claim_funds()` | Application status is not "Approved" | School must approve application before student can claim |
+| `"Overdraw attempt"` | `claim_funds()` | `amount_claimed + claim_amount > collected` | Cannot claim more than available collected funds |
+| `"Deadline must be in the future"` | `set_pool_deadline()` | Deadline ≤ current ledger sequence | Use a future timestamp |
+| `"InvalidAmount"` | `set_pool_state()` | Amount argument is ≤ 0 | Provide positive amount |
+| `"Error(Auth, InvalidAction)"` | `admin_confirm_emergency_withdrawal()` | Caller is not the admin (legacy error) | Only admin can perform this action |
+| `"Grace period not elapsed"` | `execute_emergency_withdraw()` | Less than 24 hours have elapsed since request | Wait for grace period to complete |
+| `"Insolvency: locked funds exceed collected"` | `withdraw_unallocated_funds()` | Pool accounting is inconsistent | This should never happen; report as bug |
 None remain. Every user-reachable failure in non-test contract code is a typed `ContractError` (issue #1813), and CI enforces it with `nevo_contract/scripts/check-no-string-panics.sh` (no `panic!("` or `.expect("` outside tests).
 
 The former string panics map to these codes:

@@ -138,6 +138,8 @@ const POOL_STATE_SET: Symbol = symbol_short!("pool_stat");
 const ADMIN_SET: Symbol = symbol_short!("admin_set");
 // Issue #954: shared constant replacing inline Symbol::new(&env, "creation_fee_updated")
 const FEE_UPDATED: Symbol = symbol_short!("fee_upd");
+// Issue #1667: emitted when an admin cancels a pending emergency withdrawal
+const EMERGENCY_CANCELLED: Symbol = symbol_short!("emrg_cncl");
 const CROWDFUNDING_TOKEN_SET: Symbol = symbol_short!("tok_set");
 const FEE_PAID: Symbol = symbol_short!("fee_paid");
 const EMERGENCY_WITHDRAWAL_REQUESTED: Symbol = symbol_short!("emerg_req");
@@ -197,6 +199,16 @@ pub enum ContractError {
     NoContributionToRefund = 13,
     /// School address has not been registered by an admin.
     SchoolNotRegistered = 14,
+    /// An emergency withdrawal is already pending for this pool.
+    EmergencyWithdrawalAlreadyRequested = 15,
+    /// No emergency withdrawal is pending for this pool.
+    EmergencyWithdrawalNotRequested = 16,
+    /// The pool's recorded `collected` balance cannot cover the requested amount.
+    InsufficientPoolFunds = 17,
+    /// The admin who requested an emergency withdrawal is no longer the stored admin.
+    EmergencyRequesterNotAdmin = 18,
+    /// Amount must be strictly positive.
+    InvalidAmount = 19,
     /// Pool has no linked school.
     PoolHasNoLinkedSchool = 15,
     /// Pool has already been closed and cannot be closed again.
@@ -367,6 +379,9 @@ pub struct Application {
 /// - `create_pool()` / `create_pool_for_school()`: Initializes pool to `Active`
 /// - `donate()`: Moves an active pool to `Completed` when it reaches its goal
 /// - `close_pool()`: Requires pool to be `Disbursed` or `Cancelled` before closing
+/// - `request_emergency_withdraw()`: Moves the pool to `Paused` while the request is pending
+/// - `cancel_emergency_withdraw()`: Restores the state the pool had before the request
+/// - `execute_emergency_withdraw()`: Moves the pool to the terminal `Cancelled` state
 ///
 /// # Validation Rules
 ///
@@ -426,8 +441,10 @@ pub struct Milestone {
 /// Pending emergency withdrawal of tokens from a pool.
 ///
 /// Created by `request_emergency_withdraw` and stored until
-/// `execute_emergency_withdraw` runs after the grace period elapses.
-/// Tokens are sent to `requested_by`, not necessarily the caller who executes.
+/// `execute_emergency_withdraw` runs after the grace period elapses, or until
+/// `cancel_emergency_withdraw` removes it. Tokens are sent to `requested_by`,
+/// not necessarily the caller who executes, and only while `requested_by` is
+/// still the stored admin.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct EmergencyWithdrawalRequest {
@@ -441,6 +458,8 @@ pub struct EmergencyWithdrawalRequest {
     pub request_timestamp: u64,
     /// Address that requested the withdrawal and will receive the tokens.
     pub requested_by: Address,
+    /// Pool state before the request paused it; restored on cancellation.
+    pub previous_state: PoolState,
 }
 
 /// Validate an application status transition.
@@ -2392,6 +2411,12 @@ impl Contract {
     /// * `token_address` - The token used for the transfer
     ///
     /// # Panics
+    /// - `"Claim amount must be positive"` if `claim_amount <= 0`
+    /// - `"Application status not found"` if no status has been set
+    /// - `"Application is not approved"` if status != "Approved"
+    /// - `"Overdraw attempt"` if `amount_claimed + claim_amount > collected`
+    /// - `ContractError::InvalidPoolState` if the pool is `Cancelled` (e.g. after an
+    ///   emergency withdrawal)
     /// - `ContractError::InvalidClaimAmount` if `claim_amount <= 0`
     /// - `ContractError::ApplicationStatusNotFound` if no status has been set
     /// - `ContractError::ApplicationNotApproved` if status != "Approved"
@@ -2434,6 +2459,13 @@ impl Contract {
             .get::<_, Pool>(&pool_id)
             .unwrap_or_else(|| env.panic_with_error(ContractError::PoolNotFound));
 
+        // A cancelled pool makes no further disbursements; remaining funds are
+        // only recoverable by donors through `refund_donation`.
+        if pool.state == PoolState::Cancelled {
+            env.panic_with_error(ContractError::InvalidPoolState);
+        }
+
+        let collected = pool.collected as i128;
         if pool.is_closed || pool.state == PoolState::Closed {
             env.panic_with_error(ContractError::PoolIsClosed);
         }
@@ -2750,12 +2782,21 @@ impl Contract {
     /// the TTL of every entry it writes, and emits `don_refnd` with the updated
     /// donor count as its third field.
     ///
+    /// A refund is paid only out of the pool's own remaining `collected`
+    /// balance, never out of tokens the contract holds for other pools. After
+    /// an emergency withdrawal this means a donor is refunded only while their
+    /// full contribution still fits in what was left in the pool (first come,
+    /// first served); see
+    /// [`Contract::execute_emergency_withdraw`].
+    ///
     /// # Panics
     /// - `ContractError::PoolNotFound` if pool_id is invalid
     /// - `ContractError::PoolIsClosed` if the pool is closed
     /// - `ContractError::InvalidPoolState` if the state/goal/allocations forbid refunds
     /// - `ContractError::PoolNotExpired` if an Active pool's deadline or grace has not passed
     /// - `ContractError::NoContributionToRefund` if the donor has no recorded contribution
+    /// - `ContractError::InsufficientPoolFunds` if the contribution exceeds the pool's
+    ///   remaining `collected` balance
     pub fn refund_donation(env: Env, pool_id: u32, donor: Address, token_address: Address) {
         require_not_paused(&env);
         extend_instance_ttl(&env);
@@ -2829,6 +2870,10 @@ impl Contract {
             env.panic_with_error(ContractError::NoContributionToRefund);
         }
 
+        if contribution > pool.collected {
+            env.panic_with_error(ContractError::InsufficientPoolFunds);
+        }
+
         // Clear the contribution record before transferring (re-entrancy guard)
         put_persistent(&env, &contrib_key, &0i128);
 
@@ -2837,6 +2882,8 @@ impl Contract {
         let donor_count = donors::remove_donor(&env, pool_id, &donor);
 
         // Reduce pool collected amount
+        pool.collected -= contribution;
+        env.storage().persistent().set(&pool_id, &pool);
         pool.collected = pool.collected.saturating_sub(contribution);
         put_persistent(&env, &pool_id, &pool);
 
@@ -2932,10 +2979,19 @@ impl Contract {
     ///
     /// Only the currently configured admin may submit this request. The function
     /// stores an `EmergencyWithdrawalRequest` keyed by the pool id, including the
-    /// token address, amount, ledger timestamp, and the admin who requested it.
+    /// token address, amount, ledger timestamp, the admin who requested it and
+    /// the pool's current state. The pool is then moved to `Paused`, so it
+    /// rejects donations until the request is executed or cancelled.
     ///
     /// # Panics
     /// - `ContractError::AdminNotSet` if no admin has been configured
+    /// - `"Error(Auth, InvalidAction)"` if the caller is not the stored admin
+    /// - `ContractError::InvalidAmount` if `amount <= 0`
+    /// - `ContractError::EmergencyWithdrawalAlreadyRequested` if a request already exists for the pool
+    /// - `ContractError::PoolNotFound` if pool_id is invalid
+    /// - `ContractError::PoolIsClosed` if the pool is closed
+    /// - `ContractError::InvalidPoolState` if the pool is `Cancelled`, `Disbursed` or `Closed`
+    /// - `ContractError::InsufficientPoolFunds` if `amount` exceeds the pool's `collected` balance
     /// - `ContractError::UnauthorizedAdmin` if the caller is not the stored admin
     /// - `ContractError::PoolNotFound` if the pool does not exist
     /// - `ContractError::PoolIsClosed` if the pool is closed
@@ -2975,11 +3031,33 @@ impl Contract {
             env.panic_with_error(ContractError::InvalidPoolState);
         }
 
+        if amount <= 0 {
+            env.panic_with_error(ContractError::InvalidAmount);
+        }
         validation::validate_positive_amount(&env, amount);
 
         let withdrawal_key = (Symbol::new(&env, EMERGENCY_WITHDRAWAL_PREFIX), pool_id);
         if env.storage().persistent().has(&withdrawal_key) {
             env.panic_with_error(ContractError::EmergencyWithdrawalAlreadyRequested);
+        }
+
+        let mut pool: Pool = env
+            .storage()
+            .persistent()
+            .get::<_, Pool>(&pool_id)
+            .unwrap_or_else(|| env.panic_with_error(ContractError::PoolNotFound));
+
+        if pool.is_closed {
+            env.panic_with_error(ContractError::PoolIsClosed);
+        }
+
+        match pool.state {
+            PoolState::Active | PoolState::Paused | PoolState::Completed => {}
+            _ => env.panic_with_error(ContractError::InvalidPoolState),
+        }
+
+        if amount as u128 > pool.collected {
+            env.panic_with_error(ContractError::InsufficientPoolFunds);
         }
 
         let request = EmergencyWithdrawalRequest {
@@ -2988,7 +3066,12 @@ impl Contract {
             amount,
             request_timestamp: env.ledger().timestamp(),
             requested_by: admin,
+            previous_state: pool.state.clone(),
         };
+        env.storage().persistent().set(&withdrawal_key, &request);
+
+        pool.state = PoolState::Paused;
+        env.storage().persistent().set(&pool_id, &pool);
         put_persistent(&env, &withdrawal_key, &request);
         env.events().publish(
             (EMERGENCY_WITHDRAWAL_REQUESTED, pool_id),
@@ -3005,10 +3088,31 @@ impl Contract {
     ///
     /// Any caller may invoke this — not only the original requester — once
     /// `GRACE_PERIOD_SECS` (24 hours) has passed since the request was stored.
-    /// Tokens are transferred to `requested_by` and the stored request is removed.
+    /// The requester must still be the stored admin at execution time, so a
+    /// rotated-out (or compromised and replaced) admin can never be paid; the
+    /// new admin should `cancel_emergency_withdraw` and re-request instead.
+    ///
+    /// The amount transferred is the requested amount bounded by the pool's
+    /// remaining `collected` balance (refunds may have reduced it while the
+    /// request was pending), so the withdrawal can never spend tokens that
+    /// belong to other pools. `collected` is reduced by the amount transferred,
+    /// the request is removed and the pool moves to the terminal `Cancelled`
+    /// state, which rejects donations and claims.
+    ///
+    /// # Donor refund rights
+    /// After an emergency withdrawal, donors keep their recorded contributions
+    /// and may still call `refund_donation` under its usual deadline rules, but
+    /// refunds are paid only from whatever `collected` balance the withdrawal
+    /// left in the pool. If the whole balance was withdrawn, on-chain refunds
+    /// fail with `ContractError::InsufficientPoolFunds`; making those donors
+    /// whole is the responsibility of the admin who received the funds.
     ///
     /// # Panics
     /// - `ContractError::EmergencyWithdrawalNotRequested` if no request exists for `pool_id`
+    /// - `"Grace period not elapsed"` if fewer than `GRACE_PERIOD_SECS` have passed
+    /// - `ContractError::AdminNotSet` if no admin has been configured
+    /// - `ContractError::EmergencyRequesterNotAdmin` if `requested_by` is no longer the stored admin
+    /// - `ContractError::PoolNotFound` if pool_id is invalid
     /// - `ContractError::GracePeriodNotElapsed` if fewer than `GRACE_PERIOD_SECS` have passed
     pub fn execute_emergency_withdraw(env: Env, pool_id: u32) {
         extend_instance_ttl(&env);
@@ -3572,6 +3676,9 @@ mod test_pool_creation;
 mod test_pool_disbursement_safety;
 #[cfg(test)]
 mod test_pool_retrieval;
+mod test_campaign_lifecycle;
+mod test_withdraw;
+mod test_emergency_withdraw_guards;
 #[cfg(test)]
 mod test_register_school;
 #[cfg(test)]
