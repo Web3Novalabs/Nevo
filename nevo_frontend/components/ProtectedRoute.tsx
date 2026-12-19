@@ -1,9 +1,7 @@
 'use client';
 
-import React, { useEffect } from 'react';
+import React, { Suspense, useEffect, useState } from 'react';
 import { useRouter, usePathname, useSearchParams } from 'next/navigation';
-import React, { useEffect, useState } from 'react';
-import { useRouter, usePathname } from 'next/navigation';
 import { useWalletStore } from '@/src/store/walletStore';
 import { Spinner } from './Spinner';
 
@@ -11,13 +9,17 @@ interface ProtectedRouteProps {
   children: React.ReactNode;
 }
 
-export default function ProtectedRoute({ children }: ProtectedRouteProps) {
+function ProtectedRouteContent({ children }: ProtectedRouteProps) {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const { isAuthenticated, loading, initialize } = useWalletStore();
-  const { isAuthenticated, loading, initialize, token, reauthenticate } =
-    useWalletStore();
+  const {
+    isAuthenticated,
+    loading,
+    initialize,
+    accessToken: token,
+    connectWallet,
+  } = useWalletStore();
   const [showReauthModal, setShowReauthModal] = useState(false);
   const [reauthError, setReauthError] = useState<string | null>(null);
   const [reauthLoading, setReauthLoading] = useState(false);
@@ -26,13 +28,10 @@ export default function ProtectedRoute({ children }: ProtectedRouteProps) {
     initialize();
   }, [initialize]);
 
+  const query = searchParams?.toString();
+  const fromPath = query ? `${pathname}?${query}` : pathname;
+
   useEffect(() => {
-    if (!loading && !isAuthenticated) {
-      const query = searchParams?.toString();
-      const currentPath = query ? `${pathname}?${query}` : pathname;
-      router.push(`/login?next=${encodeURIComponent(currentPath)}`);
-    }
-  }, [loading, isAuthenticated, pathname, searchParams, router]);
     if (loading) return;
 
     if (!isAuthenticated) {
@@ -42,20 +41,20 @@ export default function ProtectedRoute({ children }: ProtectedRouteProps) {
       } else {
         // No token at all: hard redirect to login.
         setShowReauthModal(false);
-        router.push(`/login?from=${encodeURIComponent(pathname)}`);
+        router.push(`/login?from=${encodeURIComponent(fromPath)}`);
       }
     } else {
       // Authenticated (e.g. after successful re-auth): clear the modal.
       setShowReauthModal(false);
       setReauthError(null);
     }
-  }, [loading, isAuthenticated, token, pathname, router]);
+  }, [loading, isAuthenticated, token, fromPath, router]);
 
   const handleReauthenticate = async () => {
     setReauthLoading(true);
     setReauthError(null);
     try {
-      await reauthenticate();
+      await connectWallet();
       // The store updates isAuthenticated; the effect above clears the modal.
     } catch (err) {
       setReauthError(
@@ -68,7 +67,7 @@ export default function ProtectedRoute({ children }: ProtectedRouteProps) {
 
   const handleGoToLogin = () => {
     setShowReauthModal(false);
-    router.push(`/login?from=${encodeURIComponent(pathname)}`);
+    router.push(`/login?from=${encodeURIComponent(fromPath)}`);
   };
 
   if (loading) {
@@ -142,4 +141,18 @@ export default function ProtectedRoute({ children }: ProtectedRouteProps) {
   }
 
   return <>{children}</>;
+}
+
+export default function ProtectedRoute({ children }: ProtectedRouteProps) {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex min-h-[50vh] items-center justify-center">
+          <Spinner size="lg" />
+        </div>
+      }
+    >
+      <ProtectedRouteContent>{children}</ProtectedRouteContent>
+    </Suspense>
+  );
 }

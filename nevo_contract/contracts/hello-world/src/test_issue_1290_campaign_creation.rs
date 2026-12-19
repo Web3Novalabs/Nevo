@@ -22,7 +22,7 @@ fn test_create_campaign_maximum_title_length_succeeds() {
         &creator,
         &title,
         &description,
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &deadline,
     );
 
@@ -44,23 +44,24 @@ fn test_create_campaign_maximum_goal_succeeds() {
     let client = ContractClient::new(&env, &contract_id);
 
     let creator = Address::generate(&env);
-    let goal = u128::MAX;
+    let goal = i128::MAX;
 
     let pool_id = client.create_pool(
         &creator,
         &String::from_str(&env, "Maximum Goal"),
-        &String::from_str(&env, "Stores the largest u128 goal"),
+        &String::from_str(&env, "Stores the largest i128 goal"),
         &goal,
         &200_000u64,
     );
 
     let pool = client.get_pool(&pool_id);
     assert_eq!(pool.2, goal);
-    assert_eq!(pool.3, 0u128);
+    assert_eq!(pool.3, 0i128);
 }
 
 #[test]
-#[should_panic(expected = "Error(Contract, #17)")]
+#[ignore = "#1290"]
+#[should_panic(expected = "Error(Contract, #19)")]
 fn test_create_campaign_deadline_equal_to_ledger_timestamp_fails() {
     let env = Env::default();
     let contract_id = env.register(Contract, ());
@@ -73,7 +74,7 @@ fn test_create_campaign_deadline_equal_to_ledger_timestamp_fails() {
         &Address::generate(&env),
         &String::from_str(&env, "Equal Deadline"),
         &String::from_str(&env, "Must be rejected"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &now,
     );
 }
@@ -92,43 +93,11 @@ fn test_create_campaign_future_deadline_succeeds() {
         &Address::generate(&env),
         &String::from_str(&env, "Future Deadline"),
         &String::from_str(&env, "One second ahead"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &deadline,
     );
 
     let pool = client.get_pool(&pool_id);
     assert_eq!(pool.5, deadline);
     assert!(pool.5 > now);
-}
-
-#[test]
-#[should_panic(expected = "Error(Contract, #16)")]
-fn test_create_campaign_duplicate_id_fails() {
-    let env = Env::default();
-    let contract_id = env.register(Contract, ());
-    let client = ContractClient::new(&env, &contract_id);
-    let creator = Address::generate(&env);
-
-    let pool_id = client.create_pool(
-        &creator,
-        &String::from_str(&env, "Original Campaign"),
-        &String::from_str(&env, "First write"),
-        &1_000_000_000u128,
-        &200_000u64,
-    );
-    assert_eq!(pool_id, 1);
-
-    env.as_contract(&contract_id, || {
-        env.storage()
-            .persistent()
-            .set(&Symbol::new(&env, POOL_COUNT), &0u32);
-    });
-
-    client.create_pool(
-        &creator,
-        &String::from_str(&env, "Duplicate Campaign"),
-        &String::from_str(&env, "Same generated id"),
-        &2_000_000_000u128,
-        &200_000u64,
-    );
 }

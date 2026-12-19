@@ -22,13 +22,26 @@ fn setup_pool(env: &Env, client: &ContractClient) -> (u32, Address) {
         &sponsor,
         &String::from_str(env, "Deadline Test Pool"),
         &String::from_str(env, "Tests for set_pool_deadline and get_pool_deadline"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
     (pool_id, sponsor)
 }
 
 // ── Test 1: Only authorized caller can update deadline ──────────────────────
+
+/// Ledger sequence at which the pool's funding deadline (a timestamp) elapses,
+/// at 5 seconds per ledger rounded up, relative to the current ledger.
+fn funding_deadline_ledger_of(env: &Env, client: &ContractClient, pool_id: u32) -> u32 {
+    use soroban_sdk::testutils::Ledger;
+    let deadline_ts = client.get_pool(&pool_id).5;
+    let now_ts = env.ledger().timestamp();
+    let now_seq = env.ledger().sequence();
+    if deadline_ts <= now_ts {
+        return now_seq;
+    }
+    now_seq + (((deadline_ts - now_ts) + 4) / 5) as u32
+}
 
 #[test]
 fn test_authorized_sponsor_can_update_deadline() {
@@ -85,9 +98,10 @@ fn test_get_pool_deadline_reflects_updated_value_immediately() {
     // With no explicit refund deadline, the getter returns the derived refund
     // window: the funding deadline plus the grace period (ledger sequence base).
     let derived_deadline = client.get_pool_deadline(&pool_id);
+    let funding_ledger = funding_deadline_ledger_of(&env, &client, pool_id);
     assert_eq!(
         derived_deadline,
-        client.get_pool(&pool_id).3 + REFUND_GRACE_PERIOD_LEDGERS,
+        funding_ledger + REFUND_GRACE_PERIOD_LEDGERS,
         "get_pool_deadline must derive the refund window from the funding deadline"
     );
 
@@ -111,7 +125,7 @@ fn test_get_pool_deadline_reflects_updated_value_immediately() {
 // ── Test 3: Cannot set a deadline in the past ───────────────────────────────
 
 #[test]
-#[should_panic(expected = "Deadline must be in the future")]
+#[should_panic(expected = "Error(Contract, #48)")]
 fn test_cannot_set_deadline_equal_to_current_sequence() {
     let env = Env::default();
     env.mock_all_auths();
@@ -126,7 +140,7 @@ fn test_cannot_set_deadline_equal_to_current_sequence() {
 }
 
 #[test]
-#[should_panic(expected = "Deadline must be in the future")]
+#[should_panic(expected = "Error(Contract, #48)")]
 fn test_cannot_set_deadline_in_the_past() {
     let env = Env::default();
     env.mock_all_auths();
@@ -210,10 +224,10 @@ fn test_deadline_change_does_not_affect_already_closed_pools() {
 
     // Invariant: Donations to closed pool remain rejected
     let donor = Address::generate(&env);
-    let donate_err = client.try_donate(&pool_id, &donor, &1_000u128);
+    let donate_err = client.try_donate(&pool_id, &donor, &1_000i128);
     assert_eq!(
         donate_err,
-        Err(Ok(ContractError::PoolIsClosed)),
+        Err(Ok(test_support::contract_err(ContractError::PoolIsClosed))),
         "Donating to closed pool must remain rejected with PoolIsClosed"
     );
 
@@ -221,7 +235,7 @@ fn test_deadline_change_does_not_affect_already_closed_pools() {
     let close_err = client.try_close_pool(&pool_id);
     assert_eq!(
         close_err,
-        Err(Ok(ContractError::PoolAlreadyClosed)),
+        Err(Ok(test_support::contract_err(ContractError::PoolAlreadyClosed))),
         "Closing an already closed pool must remain rejected with PoolAlreadyClosed"
     );
 }
@@ -246,7 +260,7 @@ fn test_set_pool_deadline_accepts_deadline_at_max_horizon_boundary() {
 }
 
 #[test]
-#[should_panic(expected = "Deadline too far in the future")]
+#[should_panic(expected = "Error(Contract, #49)")]
 fn test_set_pool_deadline_rejects_deadline_beyond_max_horizon() {
     let env = Env::default();
     env.mock_all_auths();
@@ -276,13 +290,13 @@ fn test_set_pool_deadline_rejects_deadline_before_funding_deadline() {
 
     // The funding deadline (application_deadline) is the lower bound for the
     // refund window; a refund deadline before it would be contradictory.
-    let funding_deadline = client.get_pool(&pool_id).3;
-    let contradictory_deadline = funding_deadline.saturating_sub(1);
+    let funding_deadline = funding_deadline_ledger_of(&env, &client, pool_id);
+    let contradictory_deadline = funding_deadline - 1;
 
     let err = client.try_set_pool_deadline(&pool_id, &contradictory_deadline);
     assert_eq!(
         err,
-        Err(Ok(ContractError::DeadlineBeforeFundingDeadline)),
+        Err(Ok(test_support::contract_err(ContractError::InvalidRefundDeadline))),
         "set_pool_deadline must reject a deadline earlier than the funding deadline"
     );
 

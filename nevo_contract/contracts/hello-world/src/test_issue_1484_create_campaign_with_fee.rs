@@ -58,7 +58,7 @@ fn test_create_campaign_with_fee_creates_pool_and_transfers_fee() {
     let (contract_id, admin, creator, fee_token) = setup(&env, 250_000_000, 1_000_000_000);
     let client = ContractClient::new(&env, &contract_id);
 
-    let goal = 5_000_000_000u128;
+    let goal = 5_000_000_000i128;
     let deadline = 100_000u64;
 
     let pool_id = client.create_campaign_with_fee(
@@ -79,10 +79,10 @@ fn test_create_campaign_with_fee_creates_pool_and_transfers_fee() {
     assert_eq!(pool.0, pool_id);
     assert_eq!(pool.1, creator, "the creator must be the campaign sponsor");
     assert_eq!(pool.2, goal);
-    assert_eq!(pool.3, 0u128, "a new campaign has collected nothing yet");
+    assert_eq!(pool.3, 0i128, "a new campaign has collected nothing yet");
     assert_eq!(pool.5, deadline);
     assert_eq!(client.get_campaign_goal(&pool_id), goal);
-    assert_eq!(client.get_total_raised(&pool_id), 0u128);
+    assert_eq!(client.get_total_raised(&pool_id), 0i128);
 
     let (title, description) = client.get_pool_metadata(&pool_id);
     assert_eq!(title, String::from_str(&env, "Campaign Alias Fund"));
@@ -121,7 +121,7 @@ fn test_create_campaign_with_fee_accumulates_unclaimed_fees() {
         &creator,
         &String::from_str(&env, "First Campaign"),
         &String::from_str(&env, "Pays a creation fee"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
         &fee_token,
     );
@@ -129,7 +129,7 @@ fn test_create_campaign_with_fee_accumulates_unclaimed_fees() {
         &creator,
         &String::from_str(&env, "Second Campaign"),
         &String::from_str(&env, "Pays another creation fee"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
         &fee_token,
     );
@@ -161,7 +161,7 @@ fn test_create_campaign_with_fee_emits_fee_and_pool_created_events() {
     let client = ContractClient::new(&env, &contract_id);
 
     let fee: i128 = 100_000_000;
-    let goal = 2_000_000_000u128;
+    let goal = 2_000_000_000i128;
     let title = String::from_str(&env, "Event Campaign");
     let description = String::from_str(&env, "Checking emitted events");
 
@@ -213,7 +213,7 @@ fn test_create_campaign_with_fee_zero_fee_creates_campaign_without_transfer() {
         &creator,
         &String::from_str(&env, "Free Campaign"),
         &String::from_str(&env, "No creation fee configured"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
         &fee_token,
     );
@@ -245,7 +245,7 @@ fn test_create_campaign_with_fee_rejects_zero_deadline() {
         &creator,
         &String::from_str(&env, "No Deadline"),
         &String::from_str(&env, "Must be rejected"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &0u64,
         &fee_token,
     );

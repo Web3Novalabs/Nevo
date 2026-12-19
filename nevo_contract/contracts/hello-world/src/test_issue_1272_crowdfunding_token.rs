@@ -48,14 +48,14 @@ fn test_non_admin_update_token_authorization_error() {
     let res = client.try_set_crowdfunding_token(&non_admin, &token);
     assert_eq!(
         res,
-        Err(Ok(ContractError::UnauthorizedAdmin)),
+        Err(Ok(crate::test_support::contract_err(ContractError::UnauthorizedAdmin))),
         "Non-admin must receive UnauthorizedAdmin error"
     );
 }
 
 /// (3) Setting invalid token address handled properly.
 #[test]
-#[should_panic(expected = "InvalidTokenAddress")]
+#[should_panic(expected = "Error(Contract, #29)")]
 fn test_setting_invalid_token_address_handled_properly() {
     let env = Env::default();
     env.mock_all_auths();
@@ -84,11 +84,7 @@ fn test_token_update_emits_correct_event() {
     client.set_admin(&admin);
     client.set_crowdfunding_token(&admin, &token);
 
-    let events = env.events().all();
-    let token_events_count = events
-        .iter()
-        .filter(|(contract, _topics, _data)| *contract == contract_id)
-        .count();
+    let token_events_count = crate::test_support::event_count(&env, &contract_id);
 
     assert!(
         token_events_count > 0,

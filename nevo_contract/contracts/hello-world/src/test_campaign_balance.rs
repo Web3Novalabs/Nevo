@@ -20,7 +20,7 @@ fn setup_campaign(env: &Env, client: &ContractClient) -> u32 {
         &creator,
         &String::from_str(env, "Test Campaign"),
         &String::from_str(env, "A campaign used in unit tests"),
-        &10_000_000_000u128, // goal: 10 billion stroops
+        &10_000_000_000i128, // goal: 10 billion stroops
         &100_000u64,         // application deadline (ledger sequence)
     )
 }
@@ -39,7 +39,7 @@ fn test_new_campaign_balance_is_zero() {
 
     assert_eq!(
         client.get_campaign_balance(&pool_id),
-        0u128,
+        0i128,
         "A newly created campaign must start with a balance of 0"
     );
 }
@@ -61,9 +61,9 @@ fn test_campaign_balance_accumulates_multiple_donations() {
     let donor2 = Address::generate(&env);
     let donor3 = Address::generate(&env);
 
-    let amount1 = 100_000_000u128; // 100 XLM in stroops
-    let amount2 = 250_000_000u128; // 250 XLM in stroops
-    let amount3 = 50_000_000u128;  //  50 XLM in stroops
+    let amount1 = 100_000_000i128; // 100 XLM in stroops
+    let amount2 = 250_000_000i128; // 250 XLM in stroops
+    let amount3 = 50_000_000i128;  //  50 XLM in stroops
 
     client.donate(&pool_id, &donor1, &amount1);
     // Balance must reflect the single donation immediately.
@@ -115,7 +115,7 @@ fn test_campaign_balance_nonexistent_campaign_try_returns_not_found() {
     let res = client.try_get_campaign_balance(&9999u32);
     assert_eq!(
         res,
-        Err(Ok(ContractError::PoolNotFound)),
+        Err(Ok(crate::test_support::contract_err(ContractError::PoolNotFound))),
         "Nonexistent campaign must return ContractError::PoolNotFound"
     );
 }
@@ -134,18 +134,18 @@ fn test_campaign_balance_equals_sum_of_all_donations() {
     let pool_id = setup_campaign(&env, &client);
 
     // Individual donation amounts (in stroops)
-    let donation_amounts: &[u128] = &[
-        1u128,
-        999u128,
-        500_000_000u128,
-        1_234_567_890u128,
-        7u128,
-        100_000_000u128,
-        42u128,
-        333_333_333u128,
+    let donation_amounts: &[i128] = &[
+        1i128,
+        999i128,
+        500_000_000i128,
+        1_234_567_890i128,
+        7i128,
+        100_000_000i128,
+        42i128,
+        333_333_333i128,
     ];
 
-    let mut expected_total: u128 = 0;
+    let mut expected_total: i128 = 0;
     for &amount in donation_amounts {
         let donor = Address::generate(&env);
         client.donate(&pool_id, &donor, &amount);
@@ -176,9 +176,9 @@ fn test_campaign_balance_same_donor_multiple_donations() {
     let pool_id = setup_campaign(&env, &client);
     let donor = Address::generate(&env);
 
-    let amount1 = 100_000_000u128;
-    let amount2 = 200_000_000u128;
-    let amount3 = 150_000_000u128;
+    let amount1 = 100_000_000i128;
+    let amount2 = 200_000_000i128;
+    let amount3 = 150_000_000i128;
 
     client.donate(&pool_id, &donor, &amount1);
     assert_eq!(
@@ -215,7 +215,7 @@ fn test_campaign_balance_with_minimal_donation() {
     let pool_id = setup_campaign(&env, &client);
     let donor = Address::generate(&env);
 
-    let minimal_amount = 1u128;
+    let minimal_amount = 1i128;
 
     client.donate(&pool_id, &donor, &minimal_amount);
     assert_eq!(
@@ -239,7 +239,7 @@ fn test_campaign_balance_with_very_large_donation() {
     let donor = Address::generate(&env);
 
     // A very large amount: 100 trillion stroops (1 million XLM)
-    let large_amount = 100_000_000_000_000u128;
+    let large_amount = 100_000_000_000_000i128;
 
     client.donate(&pool_id, &donor, &large_amount);
     assert_eq!(
@@ -265,8 +265,8 @@ fn test_campaign_balances_are_independent() {
     let donor1 = Address::generate(&env);
     let donor2 = Address::generate(&env);
 
-    let amount1 = 100_000_000u128;
-    let amount2 = 250_000_000u128;
+    let amount1 = 100_000_000i128;
+    let amount2 = 250_000_000i128;
 
     // Donate to first campaign
     client.donate(&pool_id_1, &donor1, &amount1);
@@ -318,8 +318,8 @@ fn test_campaign_balance_many_small_donations() {
     let pool_id = setup_campaign(&env, &client);
 
     // 50 donations of 1000 stroops each
-    let donation_count = 50u128;
-    let donation_amount = 1_000u128;
+    let donation_count = 50i128;
+    let donation_amount = 1_000i128;
 
     for _ in 0..donation_count {
         let donor = Address::generate(&env);
@@ -349,19 +349,27 @@ fn test_campaign_balance_mixed_donation_sizes() {
     let contract_id = env.register(Contract, ());
     let client = ContractClient::new(&env, &contract_id);
 
-    let pool_id = setup_campaign(&env, &client);
+    // A goal above the sum of the donations below, so the pool stays Active
+    // (reaching the goal completes the pool and ends native donations).
+    let pool_id = client.create_pool(
+        &Address::generate(&env),
+        &String::from_str(&env, "Large Goal Campaign"),
+        &String::from_str(&env, "Goal exceeds every donation below"),
+        &10_000_000_000_000i128,
+        &100_000u64,
+    );
 
-    let donations: &[u128] = &[
-        1u128,                          // 1 stroop (minimal)
-        10_000_000u128,                 // 10 XLM
-        100_000_000_000u128,            // 100,000 XLM (large)
-        5u128,                          // 5 stroops (very small)
-        50_000_000u128,                 // 50 XLM (medium)
-        1_000_000_000_000u128,          // 1 million XLM (very large)
-        999_999u128,                    // ~1 XLM (odd number)
+    let donations: &[i128] = &[
+        1i128,                          // 1 stroop (minimal)
+        10_000_000i128,                 // 10 XLM
+        100_000_000_000i128,            // 100,000 XLM (large)
+        5i128,                          // 5 stroops (very small)
+        50_000_000i128,                 // 50 XLM (medium)
+        1_000_000_000_000i128,          // 1 million XLM (very large)
+        999_999i128,                    // ~1 XLM (odd number)
     ];
 
-    let mut expected_total = 0u128;
+    let mut expected_total = 0i128;
     for &amount in donations {
         let donor = Address::generate(&env);
         client.donate(&pool_id, &donor, &amount);
@@ -387,15 +395,15 @@ fn test_campaign_balance_immediate_consistency() {
 
     let pool_id = setup_campaign(&env, &client);
 
-    let donations: &[u128] = &[
-        12_345_678u128,
-        98_765_432u128,
-        11_111_111u128,
-        22_222_222u128,
-        33_333_333u128,
+    let donations: &[i128] = &[
+        12_345_678i128,
+        98_765_432i128,
+        11_111_111i128,
+        22_222_222i128,
+        33_333_333i128,
     ];
 
-    let mut running_total = 0u128;
+    let mut running_total = 0i128;
     
     for &amount in donations {
         let donor = Address::generate(&env);
@@ -425,17 +433,17 @@ fn test_campaign_balance_sequential_campaign_ids() {
     let client = ContractClient::new(&env, &contract_id);
 
     // Create 5 campaigns sequentially
-    let pool_ids: Vec<u32> = (0..5)
+    let pool_ids: std::vec::Vec<u32> = (0..5)
         .map(|_| setup_campaign(&env, &client))
         .collect();
 
     // Donate different amounts to each campaign
-    let donation_amounts: &[u128] = &[
-        100_000_000u128,
-        200_000_000u128,
-        300_000_000u128,
-        400_000_000u128,
-        500_000_000u128,
+    let donation_amounts: &[i128] = &[
+        100_000_000i128,
+        200_000_000i128,
+        300_000_000i128,
+        400_000_000i128,
+        500_000_000i128,
     ];
 
     for (idx, &pool_id) in pool_ids.iter().enumerate() {
@@ -469,30 +477,30 @@ fn test_campaign_balance_prime_number_amounts() {
     let pool_id = setup_campaign(&env, &client);
 
     // Prime number donation amounts (in stroops)
-    let prime_donations: &[u128] = &[
-        2u128,
-        3u128,
-        5u128,
-        7u128,
-        11u128,
-        13u128,
-        17u128,
-        19u128,
-        23u128,
-        29u128,
-        31u128,
-        37u128,
-        41u128,
-        43u128,
-        47u128,
-        53u128,
-        59u128,
-        61u128,
-        67u128,
-        71u128,
+    let prime_donations: &[i128] = &[
+        2i128,
+        3i128,
+        5i128,
+        7i128,
+        11i128,
+        13i128,
+        17i128,
+        19i128,
+        23i128,
+        29i128,
+        31i128,
+        37i128,
+        41i128,
+        43i128,
+        47i128,
+        53i128,
+        59i128,
+        61i128,
+        67i128,
+        71i128,
     ];
 
-    let mut expected_total = 0u128;
+    let mut expected_total = 0i128;
     for &amount in prime_donations {
         let donor = Address::generate(&env);
         client.donate(&pool_id, &donor, &amount);
@@ -510,7 +518,7 @@ fn test_campaign_balance_prime_number_amounts() {
     );
 
     // Also verify the mathematical sum for transparency
-    let sum_of_primes: u128 = prime_donations.iter().sum();
+    let sum_of_primes: i128 = prime_donations.iter().sum();
     assert_eq!(
         expected_total,
         sum_of_primes,
@@ -535,7 +543,7 @@ fn test_campaign_balance_multiple_zero_checks() {
         let balance = client.get_campaign_balance(&pool_id);
         assert_eq!(
             balance,
-            0u128,
+            0i128,
             "Balance check iteration {} must return 0 for campaign with no donations",
             iteration
         );
@@ -543,7 +551,7 @@ fn test_campaign_balance_multiple_zero_checks() {
 
     // Now make a donation and verify it's tracked
     let donor = Address::generate(&env);
-    let amount = 50_000_000u128;
+    let amount = 50_000_000i128;
     client.donate(&pool_id, &donor, &amount);
 
     assert_eq!(

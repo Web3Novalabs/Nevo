@@ -53,11 +53,11 @@ fn test_each_set_crowdfunding_token_call_emits_one_event() {
 
     let first = Address::generate(&env);
     client.set_crowdfunding_token(&admin, &first);
-    assert_eq!(env.events().all().filter_by_contract(&contract_id).len(), 1);
+    assert_eq!(env.events().all().filter_by_contract(&contract_id).events().len(), 1);
 
     let second = Address::generate(&env);
     client.set_crowdfunding_token(&admin, &second);
     let events = env.events().all().filter_by_contract(&contract_id);
-    assert_eq!(events.len(), 1, "a second update must also emit a single event");
+    assert_eq!(events.events().len(), 1, "a second update must also emit a single event");
     assert_eq!(client.get_crowdfunding_token(), second);
 }

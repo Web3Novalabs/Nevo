@@ -25,7 +25,7 @@ fn create_token(env: &Env, amount: i128, recipient: &Address) -> Address {
 
 /// (1) Zero amount contribution fails with InvalidAmount.
 #[test]
-#[should_panic(expected = "InvalidAmount")]
+#[should_panic(expected = "Error(Contract, #27)")]
 fn test_zero_amount_contribution_fails_with_invalid_amount() {
     let env = Env::default();
     env.mock_all_auths();
@@ -35,12 +35,13 @@ fn test_zero_amount_contribution_fails_with_invalid_amount() {
     let creator = Address::generate(&env);
     let donor = Address::generate(&env);
     let token = create_token(&env, 100_000_000i128, &donor);
+    crate::test_support::use_funding_token(&env, &client, &token);
 
     let pool_id = client.create_pool(
         &creator,
         &String::from_str(&env, "Zero Amount Pool"),
         &String::from_str(&env, "Testing zero contribution validation"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
@@ -50,7 +51,7 @@ fn test_zero_amount_contribution_fails_with_invalid_amount() {
 
 /// (2) Negative amount contribution fails.
 #[test]
-#[should_panic(expected = "InvalidAmount")]
+#[should_panic(expected = "Error(Contract, #27)")]
 fn test_negative_amount_contribution_fails() {
     let env = Env::default();
     env.mock_all_auths();
@@ -60,12 +61,13 @@ fn test_negative_amount_contribution_fails() {
     let creator = Address::generate(&env);
     let donor = Address::generate(&env);
     let token = create_token(&env, 100_000_000i128, &donor);
+    crate::test_support::use_funding_token(&env, &client, &token);
 
     let pool_id = client.create_pool(
         &creator,
         &String::from_str(&env, "Negative Amount Pool"),
         &String::from_str(&env, "Testing negative contribution validation"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
@@ -75,7 +77,7 @@ fn test_negative_amount_contribution_fails() {
 
 /// (2b) Edge case: minimal negative amount (-1) fails.
 #[test]
-#[should_panic(expected = "InvalidAmount")]
+#[should_panic(expected = "Error(Contract, #27)")]
 fn test_minus_one_amount_contribution_fails() {
     let env = Env::default();
     env.mock_all_auths();
@@ -85,12 +87,13 @@ fn test_minus_one_amount_contribution_fails() {
     let creator = Address::generate(&env);
     let donor = Address::generate(&env);
     let token = create_token(&env, 100_000_000i128, &donor);
+    crate::test_support::use_funding_token(&env, &client, &token);
 
     let pool_id = client.create_pool(
         &creator,
         &String::from_str(&env, "Minus One Pool"),
         &String::from_str(&env, "Testing -1 contribution validation"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
@@ -109,12 +112,13 @@ fn test_maximum_i128_amount_contribution_succeeds_if_balance_allows() {
     let donor = Address::generate(&env);
     let max_amount = i128::MAX;
     let token = create_token(&env, max_amount, &donor);
+    crate::test_support::use_funding_token(&env, &client, &token);
 
     let pool_id = client.create_pool(
         &creator,
         &String::from_str(&env, "Max Amount Pool"),
         &String::from_str(&env, "Testing maximum i128 contribution"),
-        &(max_amount as u128),
+        &(max_amount as i128),
         &100_000u64,
     );
 
@@ -123,12 +127,12 @@ fn test_maximum_i128_amount_contribution_succeeds_if_balance_allows() {
 
     let pool = client.get_pool(&pool_id);
     assert_eq!(
-        pool.3, max_amount as u128,
+        pool.3, max_amount as i128,
         "Pool collected amount must equal maximum i128"
     );
     assert_eq!(
         client.get_total_raised(&pool_id),
-        max_amount as u128,
+        max_amount as i128,
         "Total raised must match maximum i128 contribution"
     );
 }
@@ -146,12 +150,13 @@ fn test_contribution_exceeding_user_balance_fails_with_token_transfer_error() {
     let donor = Address::generate(&env);
     let balance = 100_000_000i128;
     let token = create_token(&env, balance, &donor);
+    crate::test_support::use_funding_token(&env, &client, &token);
 
     let pool_id = client.create_pool(
         &creator,
         &String::from_str(&env, "Overdraw Pool"),
         &String::from_str(&env, "Testing donation exceeding balance"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
