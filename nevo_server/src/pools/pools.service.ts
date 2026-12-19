@@ -267,6 +267,14 @@ export class PoolsService {
     return this.poolRepo.save(pool);
   }
 
+  async setRaised(contractPoolId: string, total: string): Promise<Pool | null> {
+    const pool = await this.poolRepo.findOne({ where: { contractPoolId } });
+    if (!pool) return null;
+
+    pool.raised = total;
+    return this.poolRepo.save(pool);
+  }
+
   async buildWithdrawTx(
     pool: Pool,
   ): Promise<{ unsignedXdr: string; poolId: string }> {
@@ -308,8 +316,8 @@ export class PoolsService {
       (pool as Pool & { tokenAddress?: string | null }).tokenAddress ??
       this.stellar.tokenAddress;
     const unsignedXdr = await this.contractService.buildDonateTransaction(
-      parseInt(pool.contractPoolId, 10),
       donor,
+      parseInt(pool.contractPoolId, 10),
       tokenAddress,
       amount,
     );

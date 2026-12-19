@@ -495,7 +495,7 @@ describe('PoolsService', () => {
       });
       const { service, contractService } = await buildService(pool);
 
-      service.buildWithdrawTx(pool);
+      await service.buildWithdrawTx(pool);
 
       expect(contractService.buildWithdrawTransaction).toHaveBeenCalledWith(
         'GCREATOR_KEY',
@@ -509,7 +509,7 @@ describe('PoolsService', () => {
       const { service, contractService } = await buildService(pool);
       contractService.buildWithdrawTransaction.mockReturnValue('withdraw-xdr');
 
-      const result = service.buildWithdrawTx(pool);
+      const result = await service.buildWithdrawTx(pool);
 
       expect(result).toEqual({ unsignedXdr: 'withdraw-xdr', poolId: '77' });
     });
@@ -521,7 +521,9 @@ describe('PoolsService', () => {
         throw new Error('Configuration key "TOKEN_ADDRESS" does not exist');
       });
 
-      expect(() => service.buildWithdrawTx(pool)).toThrow('TOKEN_ADDRESS');
+      await expect(service.buildWithdrawTx(pool)).rejects.toThrow(
+        'TOKEN_ADDRESS',
+      );
       expect(contractService.buildWithdrawTransaction).not.toHaveBeenCalled();
     });
   });
@@ -533,7 +535,7 @@ describe('PoolsService', () => {
       const pool = makePool({ contractPoolId: '5', creatorWallet: 'GCREATOR' });
       const { service } = await buildService(pool);
 
-      const result = service.buildClosePoolTx(pool);
+      const result = await service.buildClosePoolTx(pool);
 
       expect(result).toHaveProperty('unsignedXdr');
     });
@@ -545,7 +547,7 @@ describe('PoolsService', () => {
       });
       const { service, contractService } = await buildService(pool);
 
-      service.buildClosePoolTx(pool);
+      await service.buildClosePoolTx(pool);
 
       expect(contractService.buildClosePoolTransaction).toHaveBeenCalledWith(
         'GCREATOR_KEY',
@@ -560,7 +562,7 @@ describe('PoolsService', () => {
         'close-pool-xdr',
       );
 
-      const result = service.buildClosePoolTx(pool);
+      const result = await service.buildClosePoolTx(pool);
 
       expect(result.unsignedXdr).toBe('close-pool-xdr');
     });
@@ -569,7 +571,7 @@ describe('PoolsService', () => {
       const pool = makePool({ contractPoolId: '42', creatorWallet: 'GWALLET' });
       const { service, contractService } = await buildService(pool);
 
-      service.buildClosePoolTx(pool);
+      await service.buildClosePoolTx(pool);
 
       const [, poolIdArg] =
         contractService.buildClosePoolTransaction.mock.calls[0];
@@ -1007,6 +1009,27 @@ describe('PoolsService', () => {
         (call: [Pool]) => call[0].raised,
       );
       expect(written).toEqual(['1500', '1500']);
+    });
+  });
+
+  describe('setRaised', () => {
+    it('sets the authoritative raised total for an existing pool', async () => {
+      const existing = makePool({ raised: '1000' });
+      const { service, savedArg } = await buildService(existing);
+
+      const result = await service.setRaised('1', '2500');
+
+      expect(savedArg().raised).toBe('2500');
+      expect(result?.raised).toBe('2500');
+    });
+
+    it('returns null when the pool is not found', async () => {
+      const { service, repo } = await buildService(null);
+
+      const result = await service.setRaised('missing', '2500');
+
+      expect(repo.save).not.toHaveBeenCalled();
+      expect(result).toBeNull();
     });
   });
 });

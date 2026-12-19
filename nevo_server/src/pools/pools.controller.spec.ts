@@ -336,9 +336,7 @@ describe('PoolsController (donate auth)', () => {
   let app: INestApplication;
   let poolsService: {
     findByContractId: jest.Mock;
-  };
-  let contractService: {
-    buildDonateTransaction: jest.Mock;
+    buildDonateTx: jest.Mock;
   };
   const jwtSecret = process.env.JWT_SECRET ?? 'dev-secret';
   const signToken = (sub: string) =>
@@ -347,9 +345,7 @@ describe('PoolsController (donate auth)', () => {
   beforeEach(async () => {
     poolsService = {
       findByContractId: jest.fn(),
-    };
-    contractService = {
-      buildDonateTransaction: jest.fn(),
+      buildDonateTx: jest.fn(),
     };
 
     const moduleRef: TestingModule = await Test.createTestingModule({
@@ -357,7 +353,6 @@ describe('PoolsController (donate auth)', () => {
       providers: [
         { provide: PoolsService, useValue: poolsService },
         { provide: DonationsService, useValue: {} },
-        { provide: ContractService, useValue: contractService },
         { provide: JwtService, useValue: {} },
         {
           provide: UsersService,
@@ -391,9 +386,11 @@ describe('PoolsController (donate auth)', () => {
     poolsService.findByContractId.mockResolvedValue({
       contractPoolId: '1',
       creatorWallet: 'GCREATOR',
-      tokenAddress: 'GTOKEN',
     });
-    contractService.buildDonateTransaction.mockResolvedValue('unsigned_xdr');
+    poolsService.buildDonateTx.mockResolvedValue({
+      unsignedXdr: 'unsigned_xdr',
+      poolId: '1',
+    });
     const token = signToken('GDONOR');
     const dto: DonatePoolDto = { amount: '10000000' };
 
@@ -404,10 +401,9 @@ describe('PoolsController (donate auth)', () => {
       .expect(201)
       .expect({ unsignedXdr: 'unsigned_xdr' });
 
-    expect(contractService.buildDonateTransaction).toHaveBeenCalledWith(
+    expect(poolsService.buildDonateTx).toHaveBeenCalledWith(
+      expect.objectContaining({ contractPoolId: '1' }),
       'GDONOR',
-      1,
-      'GTOKEN',
       '10000000',
     );
   });
@@ -423,6 +419,6 @@ describe('PoolsController (donate auth)', () => {
       .send(dto)
       .expect(404);
 
-    expect(contractService.buildDonateTransaction).not.toHaveBeenCalled();
+    expect(poolsService.buildDonateTx).not.toHaveBeenCalled();
   });
 });

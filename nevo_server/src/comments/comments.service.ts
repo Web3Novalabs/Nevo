@@ -5,14 +5,27 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { IsNull, Repository } from 'typeorm';
+import { IsNull, Not, Repository } from 'typeorm';
 import { Comment } from './comment.entity';
 import { Pool } from '../pools/pool.entity';
 import { CreateCommentDto, UpdateCommentDto } from './dto/create-comment.dto';
 
+export interface ThreadedComment extends Omit<
+  Comment,
+  'authorWallet' | 'text'
+> {
+  authorWallet: string | null;
+  text: string | null;
+  deleted?: boolean;
+  replies: Comment[];
+}
+
 export interface PaginatedComments {
-  data: Comment[];
+  data: ThreadedComment[];
+  /** Live top-level comments only; used for thread pagination. */
   total: number;
+  /** All live comments, including replies; deleted placeholders are excluded. */
+  totalWithReplies: number;
   page: number;
   limit: number;
 }
@@ -44,8 +57,11 @@ export class CommentsService {
       skip: (safePage - 1) * safeLimit,
       take: safeLimit,
     });
+    const totalWithReplies = await this.commentRepository.count({
+      where: { poolId, deletedAt: IsNull() },
+    });
 
-    const data: Comment[] = [];
+    const data: ThreadedComment[] = [];
     for (const comment of topLevel) {
       const replies = await this.commentRepository.find({
         where: {
@@ -55,12 +71,46 @@ export class CommentsService {
         },
         order: { createdAt: 'ASC' },
       });
-      data.push(Object.assign(comment, { replies }));
+      data.push({ ...comment, replies });
     }
+
+    const deletedTopLevel = await this.commentRepository.find({
+      where: {
+        poolId,
+        parentId: IsNull(),
+        deletedAt: Not(IsNull()),
+      },
+      order: { createdAt: 'ASC' },
+      withDeleted: true,
+    });
+
+    for (const comment of deletedTopLevel) {
+      const replies = await this.commentRepository.find({
+        where: {
+          poolId,
+          parentId: comment.id,
+          deletedAt: IsNull(),
+        },
+        order: { createdAt: 'ASC' },
+      });
+
+      if (replies.length > 0) {
+        data.push({
+          ...comment,
+          authorWallet: null,
+          text: null,
+          deleted: true,
+          replies,
+        });
+      }
+    }
+
+    data.sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
 
     return {
       data,
       total,
+      totalWithReplies,
       page: safePage,
       limit: safeLimit,
     };
@@ -106,28 +156,31 @@ export class CommentsService {
   }
 
   async update(
+    poolId: string,
     id: string,
     publicKey: string,
     dto: UpdateCommentDto,
   ): Promise<Comment> {
-    const comment = await this.getActiveComment(id);
+    const comment = await this.getActiveComment(poolId, id);
     await this.assertCanModify(comment, publicKey, 'update');
 
     comment.text = dto.text;
     return this.commentRepository.save(comment);
   }
 
-  async remove(id: string, publicKey: string): Promise<void> {
-    const comment = await this.getActiveComment(id);
+  async remove(poolId: string, id: string, publicKey: string): Promise<void> {
+    const comment = await this.getActiveComment(poolId, id);
     await this.assertCanModify(comment, publicKey, 'remove');
 
     comment.deletedAt = new Date();
     await this.commentRepository.save(comment);
   }
 
-  private async getActiveComment(id: string): Promise<Comment> {
-    const comment = await this.commentRepository.findOne({ where: { id } });
-    if (!comment || comment.deletedAt) {
+  private async getActiveComment(poolId: string, id: string): Promise<Comment> {
+    const comment = await this.commentRepository.findOne({
+      where: { id, poolId },
+    });
+    if (!comment || comment.poolId !== poolId || comment.deletedAt) {
       throw new NotFoundException('Comment not found');
     }
     return comment;

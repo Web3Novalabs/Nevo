@@ -1,10 +1,34 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useCallback, useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { useNotificationsStore } from '@/src/store/notificationsStore';
 import { ConfirmDialog } from './ConfirmDialog';
 import { EmptyState } from '@/components/EmptyState';
+
+interface NotificationMessage {
+  type: 'success' | 'error';
+  title: string;
+  message?: string;
+}
+
+export function useNotificationCenter() {
+  const addNotification = useNotificationsStore(
+    (state) => state.addNotification
+  );
+  const notify = useCallback(
+    ({ title, message }: NotificationMessage) => {
+      addNotification({
+        type: 'system',
+        title,
+        message: message ?? title,
+      });
+    },
+    [addNotification]
+  );
+
+  return { notify };
+}
 
 export function NotificationCenter() {
   const {
