@@ -7,10 +7,10 @@ import { Button } from '@/components/Button';
 import { WalletAddress } from '@/components/WalletAddress';
 import {
   fetchMyProfile,
-  fetchMyDonations,
+  fetchTransactions,
   updateProfile,
   type ApiProfile,
-  type ApiDonation,
+  type ApiHistoryItem,
 } from '@/lib/api-client';
 import { parseApiError } from '@/lib/errors';
 import { toast } from '@/components/Toast';
@@ -42,13 +42,21 @@ export default function ProfilePage() {
     useState<UserPreferences>(DEFAULT_PREFERENCES);
   const [isEditingProfile, setIsEditingProfile] = useState(false);
   const [profile, setProfile] = useState<ApiProfile | null>(null);
-  const [recentDonations, setRecentDonations] = useState<ApiDonation[]>([]);
+  const [recentDonations, setRecentDonations] = useState<ApiHistoryItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [fetchError, setFetchError] = useState<string | null>(null);
+  const [profileUpdateError, setProfileUpdateError] = useState<string | null>(
+    null
+  );
 
   useEffect(() => {
     let active = true;
-    Promise.all([fetchMyProfile(), fetchMyDonations(5).catch(() => [])])
+    Promise.all([
+      fetchMyProfile(),
+      fetchTransactions({ type: 'donation', limit: 5 })
+        .then((result) => result.data)
+        .catch(() => []),
+    ])
       .then(([data, donations]) => {
         if (!active) return;
         setProfile(data);
@@ -96,13 +104,14 @@ export default function ProfilePage() {
 
   const handleSaveProfile = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    setProfileUpdateError(null);
     try {
       const updated = await updateProfile(preferences.displayName);
       setProfile(updated);
       toast('Profile updated successfully');
       setIsEditingProfile(false);
     } catch (err) {
-      toast(parseApiError(err), 'error');
+      setProfileUpdateError(parseApiError(err));
     }
   };
 
@@ -213,6 +222,14 @@ export default function ProfilePage() {
                   <div className="h-10 w-full bg-gray-200 dark:bg-gray-700 rounded-xl animate-pulse" />
                 ) : isEditingProfile ? (
                   <form onSubmit={handleSaveProfile} className="space-y-4">
+                    {profileUpdateError && (
+                      <p
+                        role="alert"
+                        className="text-sm text-red-700 dark:text-red-200"
+                      >
+                        {profileUpdateError}
+                      </p>
+                    )}
                     <div>
                       <label
                         htmlFor="displayName"
@@ -224,12 +241,13 @@ export default function ProfilePage() {
                         id="displayName"
                         type="text"
                         value={preferences.displayName}
-                        onChange={(e) =>
+                        onChange={(e) => {
+                          setProfileUpdateError(null);
                           setPreferences({
                             ...preferences,
                             displayName: e.target.value,
-                          })
-                        }
+                          });
+                        }}
                         className="w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm"
                       />
                     </div>

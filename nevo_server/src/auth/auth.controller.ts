@@ -1,25 +1,41 @@
 import {
-  BadRequestException,
   Body,
   Controller,
   Get,
+  HttpCode,
+  HttpStatus,
   Post,
   Query,
+  Req,
+  UseGuards,
 } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
+  ApiBearerAuth,
   ApiBody,
   ApiOkResponse,
   ApiOperation,
   ApiQuery,
   ApiTags,
+  ApiTooManyRequestsResponse,
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { AuthService } from './auth.service';
 import { NonceService } from './nonce.service';
 import type { AuthResult } from './auth.service';
+import {
+  AuthChallengeDto,
+  AuthResultDto,
+  LogoutResultDto,
+} from './dto/auth-response.dto';
 import { VerifyAuthDto } from './dto/verify-auth.dto';
+import { ChallengeQueryDto } from './dto/challenge-query.dto';
+import { JwtAuthGuard } from './jwt-auth.guard';
+
+interface AuthenticatedRequest {
+  user: { publicKey: string };
+}
 
 @ApiTags('auth')
 @Controller('auth')
@@ -33,7 +49,8 @@ export class AuthController {
     summary: 'Request a login challenge',
     description:
       'Issues a single-use nonce for the given Stellar public key. Sign it ' +
-      'with the wallet and exchange it for a JWT via POST /auth/verify.',
+      'with the wallet (SEP-53 signMessage) and exchange it for a JWT via ' +
+      'POST /auth/verify. The nonce only authenticates the key it was issued to.',
   })
   @ApiQuery({
     name: 'publicKey',
@@ -42,21 +59,19 @@ export class AuthController {
   })
   @ApiOkResponse({
     description: 'Nonce to be signed by the wallet.',
-    schema: {
-      type: 'object',
-      properties: { nonce: { type: 'string' } },
-    },
+    type: AuthChallengeDto,
   })
-  @ApiBadRequestResponse({ description: 'publicKey was not supplied.' })
+  @ApiBadRequestResponse({
+    description: 'publicKey is missing or not a valid Stellar public key.',
+  })
+  @ApiTooManyRequestsResponse({
+    description: 'The key already has too many unexpired challenges.',
+  })
   @Throttle({ default: { limit: 10, ttl: 60000 } })
   @Get('challenge')
   async challenge(
-    @Query('publicKey') publicKey?: string,
+    @Query() { publicKey }: ChallengeQueryDto,
   ): Promise<{ nonce: string }> {
-    if (!publicKey) {
-      throw new BadRequestException('publicKey is required');
-    }
-
     const nonce = await this.nonceService.generateNonce(publicKey);
     return { nonce };
   }
@@ -78,7 +93,12 @@ export class AuthController {
         },
         signature: {
           type: 'string',
-          description: 'Base64-encoded signature over `message`.',
+          description:
+            'Ed25519 signature of `message`. Wallets: the base64 SEP-53 ' +
+            'signature returned by signMessage, i.e. over ' +
+            'sha256("Stellar Signed Message:\\n" + message). Scripted clients ' +
+            'may instead send a hex signature over the raw message bytes ' +
+            '(legacy format).',
         },
         message: {
           type: 'string',
@@ -89,18 +109,38 @@ export class AuthController {
   })
   @ApiOkResponse({
     description: 'Access token and the authenticated user.',
-    schema: {
-      type: 'object',
-      properties: {
-        accessToken: { type: 'string' },
-        user: { type: 'object' },
-      },
-    },
+    type: AuthResultDto,
   })
-  @ApiUnauthorizedResponse({ description: 'Signature or nonce is invalid.' })
+  @ApiBadRequestResponse({
+    description:
+      'A field is missing or malformed, e.g. signature is neither base64 nor hex.',
+  })
+  @ApiUnauthorizedResponse({
+    description:
+      'Signature is invalid, or the nonce is unknown, used, expired or was ' +
+      'issued to another public key.',
+  })
   @Throttle({ default: { limit: 5, ttl: 60000 } })
   @Post('verify')
   verify(@Body() dto: VerifyAuthDto): Promise<AuthResult> {
     return this.authService.verify(dto);
+  }
+
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Log out and revoke issued tokens',
+    description:
+      'Increments the token version for the authenticated user, invalidating ' +
+      'all previously issued JWTs. Subsequent requests with those tokens ' +
+      'will be rejected with 401.',
+  })
+  @ApiOkResponse({ description: 'Tokens revoked.', type: LogoutResultDto })
+  @ApiUnauthorizedResponse({ description: 'Missing or invalid token.' })
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.OK)
+  @Post('logout')
+  async logout(@Req() req: AuthenticatedRequest): Promise<{ success: true }> {
+    await this.authService.logout(req.user.publicKey);
+    return { success: true };
   }
 }

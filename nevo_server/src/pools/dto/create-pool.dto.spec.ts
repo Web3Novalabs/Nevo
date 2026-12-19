@@ -87,7 +87,8 @@ describe('CreatePoolDto (POST /pools body contract)', () => {
   });
 
   it('rejects a missing required field (contractPoolId) with 400', async () => {
-    const { contractPoolId: _omitted, ...bodyWithoutId } = validBody;
+    const bodyWithoutId: Record<string, unknown> = { ...validBody };
+    delete bodyWithoutId.contractPoolId;
     await request(app.getHttpServer())
       .post('/pools')
       .send(bodyWithoutId)
@@ -97,7 +98,8 @@ describe('CreatePoolDto (POST /pools body contract)', () => {
   });
 
   it('rejects a missing required field (creatorWallet) with 400', async () => {
-    const { creatorWallet: _omitted, ...bodyWithoutWallet } = validBody;
+    const bodyWithoutWallet: Record<string, unknown> = { ...validBody };
+    delete bodyWithoutWallet.creatorWallet;
     await request(app.getHttpServer())
       .post('/pools')
       .send(bodyWithoutWallet)
@@ -115,36 +117,76 @@ describe('CreatePoolDto (POST /pools body contract)', () => {
     expect(create).not.toHaveBeenCalled();
   });
 
-  it('rejects a title that exceeds 100 characters with 400', async () => {
+  // Title boundary: limit - 1, limit, limit + 1 (contract MAX_TITLE_LENGTH = 256 bytes).
+  it.each([
+    ['limit - 1', 255, 201],
+    ['limit', 256, 201],
+    ['limit + 1', 257, 400],
+  ])('title at %s (%i bytes) responds %i', async (_label, length, status) => {
     await request(app.getHttpServer())
       .post('/pools')
-      .send({ ...validBody, title: 'A'.repeat(101) })
-      .expect(400);
+      .send({ ...validBody, title: 'A'.repeat(length) })
+      .expect(status);
 
-    expect(create).not.toHaveBeenCalled();
+    expect(create).toHaveBeenCalledTimes(status === 201 ? 1 : 0);
   });
 
-  it('accepts a title exactly at the 100-character limit', async () => {
+  it('measures the title in UTF-8 bytes, not characters', async () => {
+    // 129 two-byte characters = 258 bytes: over the limit despite 129 chars.
     await request(app.getHttpServer())
       .post('/pools')
-      .send({ ...validBody, title: 'A'.repeat(100) })
+      .send({ ...validBody, title: 'é'.repeat(129) })
+      .expect(400);
+    // 128 two-byte characters = exactly 256 bytes.
+    await request(app.getHttpServer())
+      .post('/pools')
+      .send({ ...validBody, title: 'é'.repeat(128) })
       .expect(201);
   });
 
-  it('rejects a description that exceeds 1000 characters with 400', async () => {
+  // Description boundary (contract MAX_DESCRIPTION_LENGTH = 500 bytes).
+  it.each([
+    ['limit - 1', 499, 201],
+    ['limit', 500, 201],
+    ['limit + 1', 501, 400],
+  ])(
+    'description at %s (%i bytes) responds %i',
+    async (_label, length, status) => {
+      await request(app.getHttpServer())
+        .post('/pools')
+        .send({ ...validBody, description: 'B'.repeat(length) })
+        .expect(status);
+
+      expect(create).toHaveBeenCalledTimes(status === 201 ? 1 : 0);
+    },
+  );
+
+  it('measures the description in UTF-8 bytes, not characters', async () => {
     await request(app.getHttpServer())
       .post('/pools')
-      .send({ ...validBody, description: 'B'.repeat(1001) })
+      .send({ ...validBody, description: 'é'.repeat(251) })
+      .expect(400);
+    await request(app.getHttpServer())
+      .post('/pools')
+      .send({ ...validBody, description: 'é'.repeat(250) })
+      .expect(201);
+  });
+
+  // Goal upper bound: the contract stores an i128.
+  it('accepts the largest i128 goal', async () => {
+    await request(app.getHttpServer())
+      .post('/pools')
+      .send({ ...validBody, goal: '170141183460469231731687303715884105727' })
+      .expect(201);
+  });
+
+  it('rejects a goal one above i128::MAX with 400', async () => {
+    await request(app.getHttpServer())
+      .post('/pools')
+      .send({ ...validBody, goal: '170141183460469231731687303715884105728' })
       .expect(400);
 
     expect(create).not.toHaveBeenCalled();
-  });
-
-  it('accepts a description exactly at the 1000-character limit', async () => {
-    await request(app.getHttpServer())
-      .post('/pools')
-      .send({ ...validBody, description: 'B'.repeat(1000) })
-      .expect(201);
   });
 
   it('rejects a category that exceeds 100 characters with 400', async () => {
@@ -176,6 +218,53 @@ describe('CreatePoolDto (POST /pools body contract)', () => {
     await request(app.getHttpServer())
       .post('/pools')
       .send({ ...validBody, goal: 'not-a-number' })
+      .expect(400);
+
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('rejects a zero goal with 400', async () => {
+    await request(app.getHttpServer())
+      .post('/pools')
+      .send({ ...validBody, goal: '0' })
+      .expect(400);
+
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('rejects a leading-zero goal ("01") with 400', async () => {
+    await request(app.getHttpServer())
+      .post('/pools')
+      .send({ ...validBody, goal: '01' })
+      .expect(400);
+
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('rejects a leading-zero goal ("007") with 400', async () => {
+    await request(app.getHttpServer())
+      .post('/pools')
+      .send({ ...validBody, goal: '007' })
+      .expect(400);
+
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('accepts a goal beyond Number.MAX_SAFE_INTEGER (string/regex validated)', async () => {
+    const body = {
+      ...validBody,
+      goal: '99999999999999999999999999',
+    };
+
+    await request(app.getHttpServer()).post('/pools').send(body).expect(201);
+
+    expect(create).toHaveBeenCalledWith(body);
+  });
+
+  it('rejects a negative goal with 400', async () => {
+    await request(app.getHttpServer())
+      .post('/pools')
+      .send({ ...validBody, goal: '-1' })
       .expect(400);
 
     expect(create).not.toHaveBeenCalled();

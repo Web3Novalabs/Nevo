@@ -1,5 +1,7 @@
 import {
-  Body, ValidationPipe,
+  Body,
+  ConflictException,
+  ValidationPipe,
   Controller,
   ForbiddenException,
   Get,
@@ -11,10 +13,10 @@ import {
   Query,
   Req,
   UseGuards,
-
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
+  ApiConflictResponse,
   ApiCreatedResponse,
   ApiForbiddenResponse,
   ApiNotFoundResponse,
@@ -22,6 +24,7 @@ import {
   ApiOperation,
   ApiParam,
   ApiTags,
+  ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
 import type { Request } from 'express';
 import { PoolsService } from './pools.service.js';
@@ -30,6 +33,13 @@ import { ContractService } from '../contract/contract.service.js';
 import { CreatePoolDto } from './dto/create-pool.dto.js';
 import { DonatePoolDto } from './dto/donate-pool.dto.js';
 import { FilterPoolsDto } from './dto/filter-pools.dto.js';
+import {
+  PaginatedPoolsDto,
+  PoolDetailResponseDto,
+  PoolResponseDto,
+  UnsignedTransactionDto,
+  WithdrawTransactionDto,
+} from './dto/pool-response.dto.js';
 import { UpdatePoolDto } from './dto/update-pool.dto.js';
 
 interface JwtPayload {
@@ -52,7 +62,10 @@ export class PoolsController {
       '(raisedOnChain, closedOnChain, donorCount).',
   })
   @ApiParam({ name: 'id', description: 'On-chain pool id.' })
-  @ApiOkResponse({ description: 'The pool, including on-chain state.' })
+  @ApiOkResponse({
+    description: 'The pool, including on-chain state.',
+    type: PoolDetailResponseDto,
+  })
   @ApiNotFoundResponse({ description: 'No pool with that id.' })
   @Get(':id')
   async findOne(@Param('id') id: string) {
@@ -64,20 +77,12 @@ export class PoolsController {
   @ApiOperation({
     summary: 'List pools',
     description:
-      'Paginated list of pools, newest first. Optionally filtered by ' +
+      'Paginated list of pools, newest first by default. Optionally filtered by ' +
       'category, status or a free-text search over title and description.',
   })
   @ApiOkResponse({
     description: 'Paginated pools.',
-    schema: {
-      type: 'object',
-      properties: {
-        data: { type: 'array', items: { type: 'object' } },
-        total: { type: 'integer' },
-        page: { type: 'integer' },
-        limit: { type: 'integer' },
-      },
-    },
+    type: PaginatedPoolsDto,
   })
   @Get()
   async findAll(@Query() query: FilterPoolsDto) {
@@ -87,28 +92,96 @@ export class PoolsController {
   @ApiOperation({
     summary: 'Create a pool record',
     description:
-      'Stores the off-chain record for a pool that already exists on-chain.',
+      'Stores the off-chain record for a pool that already exists on-chain. ' +
+      'The caller must be authenticated; `creatorWallet` is derived from the JWT ' +
+      'rather than the request body. The on-chain pool must exist and its sponsor ' +
+      'must match the authenticated wallet.',
   })
-  @ApiCreatedResponse({ description: 'The created pool.' })
+  @ApiCreatedResponse({
+    description: 'The created pool.',
+    type: PoolResponseDto,
+  })
+  @ApiConflictResponse({
+    description: 'A pool with this contractPoolId already exists.',
+  })
+  @ApiForbiddenResponse({
+    description:
+      'Authenticated wallet is not the on-chain sponsor of this pool.',
+  })
+  @ApiNotFoundResponse({
+    description: 'No on-chain pool with that contractPoolId.',
+  })
+  @ApiBearerAuth('bearer')
+  @UseGuards(JwtAuthGuard)
   @Post()
-  create(@Body(new ValidationPipe({ transform: true, whitelist: true })) dto: CreatePoolDto) {
-    return this.poolsService.create(dto);
+  async create(
+    @Body(new ValidationPipe({ transform: true, whitelist: true }))
+    dto: CreatePoolDto,
+    @Req() req: Request & { user: JwtPayload },
+  ) {
+    const callerWallet = req.user.publicKey;
+
+    // Reject if already registered (HTTP 409).
+    const existing = await this.poolsService.findByContractId(
+      dto.contractPoolId,
+    );
+    if (existing) {
+      throw new ConflictException(
+        `Pool with contractPoolId '${dto.contractPoolId}' is already registered`,
+      );
+    }
+
+    // Verify the on-chain pool exists and that its sponsor matches the caller.
+    const poolIdNum = parseInt(dto.contractPoolId, 10);
+    if (Number.isNaN(poolIdNum)) {
+      throw new NotFoundException('Pool not found on-chain');
+    }
+
+    const onChainPool = await this.contractService.getPoolOnChain(poolIdNum);
+    if (!onChainPool) {
+      throw new NotFoundException('Pool not found on-chain');
+    }
+
+    if (onChainPool.creator !== callerWallet) {
+      throw new ForbiddenException(
+        'Authenticated wallet is not the on-chain sponsor of this pool',
+      );
+    }
+
+    // Ignore any client-supplied creatorWallet; use the verified on-chain value.
+    return this.poolsService.create({ ...dto, creatorWallet: callerWallet });
   }
 
   @ApiOperation({
     summary: 'Update off-chain pool metadata',
     description:
       'Updates description, image and category. On-chain fields such as the ' +
-      'goal and creator cannot be changed here.',
+      'goal and creator cannot be changed here. Only the authenticated pool ' +
+      'creator may update it.',
   })
+  @ApiBearerAuth('bearer')
   @ApiParam({ name: 'id', description: 'On-chain pool id.' })
-  @ApiOkResponse({ description: 'The updated pool.' })
+  @ApiOkResponse({ description: 'The updated pool.', type: PoolResponseDto })
   @ApiNotFoundResponse({ description: 'No pool with that id.' })
+  @ApiUnauthorizedResponse({ description: 'Missing or invalid token.' })
+  @ApiForbiddenResponse({
+    description: 'Authenticated wallet is not the pool creator.',
+  })
+  @UseGuards(JwtAuthGuard)
   @Patch(':id')
-  async updateMeta(@Param('id') id: string, @Body() dto: UpdatePoolDto) {
-    const pool = await this.poolsService.updateMeta(id, dto);
+  async updateMeta(
+    @Param('id') id: string,
+    @Body() dto: UpdatePoolDto,
+    @Req() req: { user: { publicKey: string } },
+  ) {
+    const pool = await this.poolsService.findByContractId(id);
     if (!pool) throw new NotFoundException('Pool not found');
-    return pool;
+    if (pool.creatorWallet !== req.user.publicKey) {
+      throw new ForbiddenException('Only the pool creator may edit this pool');
+    }
+    const updated = await this.poolsService.updateMeta(id, dto);
+    if (!updated) throw new NotFoundException('Pool not found');
+    return updated;
   }
 
   @ApiOperation({
@@ -121,13 +194,7 @@ export class PoolsController {
   @ApiParam({ name: 'id', description: 'On-chain pool id.' })
   @ApiOkResponse({
     description: 'Unsigned transaction for the creator to sign and submit.',
-    schema: {
-      type: 'object',
-      properties: {
-        unsignedXdr: { type: 'string' },
-        poolId: { type: 'string' },
-      },
-    },
+    type: WithdrawTransactionDto,
   })
   @ApiNotFoundResponse({ description: 'No pool with that id.' })
   @ApiForbiddenResponse({
@@ -144,7 +211,7 @@ export class PoolsController {
     if (pool.creatorWallet !== req.user.publicKey) {
       throw new ForbiddenException('Only the pool creator may withdraw');
     }
-    return this.poolsService.buildWithdrawTx(pool);
+    return await this.poolsService.buildWithdrawTx(pool);
   }
 
   @ApiOperation({
@@ -157,10 +224,7 @@ export class PoolsController {
   @ApiParam({ name: 'id', description: 'On-chain pool id.' })
   @ApiOkResponse({
     description: 'Unsigned transaction for the creator to sign and submit.',
-    schema: {
-      type: 'object',
-      properties: { unsignedXdr: { type: 'string' } },
-    },
+    type: UnsignedTransactionDto,
   })
   @ApiNotFoundResponse({ description: 'No pool with that id.' })
   @ApiForbiddenResponse({
@@ -177,7 +241,7 @@ export class PoolsController {
     if (pool.creatorWallet !== req.user.publicKey) {
       throw new ForbiddenException('Only the pool creator may close this pool');
     }
-    return this.poolsService.buildClosePoolTx(pool);
+    return await this.poolsService.buildClosePoolTx(pool);
   }
 
   @ApiOperation({
@@ -190,10 +254,7 @@ export class PoolsController {
   @ApiParam({ name: 'id', description: 'On-chain pool id (numeric).' })
   @ApiOkResponse({
     description: 'Unsigned transaction for the donor to sign and submit.',
-    schema: {
-      type: 'object',
-      properties: { unsignedXdr: { type: 'string' } },
-    },
+    type: UnsignedTransactionDto,
   })
   @ApiNotFoundResponse({ description: 'No pool with that id.' })
   @UseGuards(JwtAuthGuard)
@@ -206,9 +267,10 @@ export class PoolsController {
     const pool = await this.poolsService.findByContractId(String(id));
     if (!pool) throw new NotFoundException('Pool not found');
 
-    const unsignedXdr = this.contractService.buildDonateTransaction(
+    const unsignedXdr = await this.contractService.buildDonateTransaction(
       req.user.publicKey,
       id,
+      pool.tokenAddress,
       String(dto.amount),
     );
     return { unsignedXdr };

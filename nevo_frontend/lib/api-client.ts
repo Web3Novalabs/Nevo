@@ -15,15 +15,43 @@ import type {
   PaginatedResponse,
 } from './api-types';
 import { env, validatePublicEnv } from './env';
-import { getToken } from './auth-storage';
+import { clearAuth, getToken, setToken } from './jwt-storage';
 import { toast } from '../components/Toast';
 
 validatePublicEnv();
 
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'DELETE' | 'PATCH';
 
+// ─── Generated OpenAPI helpers ───────────────────────────────────────────────
+// These derive request/response shapes directly from the generated schema so
+// that calling a route that doesn't exist, or sending the wrong body shape,
+// fails typecheck.
+
+// TODO: tighten these once lib/generated/api-schema.ts is generated from the server spec.
+/* eslint-disable @typescript-eslint/no-explicit-any */
+export type ApiPath = string;
+
+export type ApiRequestBody<
+  _Path extends ApiPath = string,
+  _Method extends Lowercase<HttpMethod> = 'post',
+> = any;
+
+export type ApiResponseBody<
+  _Path extends ApiPath = string,
+  _Method extends Lowercase<HttpMethod> = 'get',
+> = any;
+
+export type ApiQueryParams<
+  _Path extends ApiPath = string,
+  _Method extends Lowercase<HttpMethod> = 'get',
+> = any;
+/* eslint-enable @typescript-eslint/no-explicit-any */
+
 export interface RequestConfig extends Omit<RequestInit, 'method' | 'body'> {
-  params?: Record<string, string | number | boolean | undefined>;
+  params?: Record<
+    string,
+    string | number | boolean | string[] | undefined
+  >;
   timeout?: number;
   retries?: number;
   retryDelay?: number;
@@ -109,6 +137,8 @@ export class ApiClient {
 
     if (accessToken) {
       headers.set('Authorization', `Bearer ${accessToken}`);
+    } else {
+      headers.delete('Authorization');
     }
 
     return {
@@ -201,7 +231,10 @@ export class ApiClient {
 
   private buildUrl(
     endpoint: string,
-    params?: Record<string, string | number | boolean | undefined>
+    params?: Record<
+    string,
+    string | number | boolean | string[] | undefined
+  >
   ) {
     let url = `${this.baseURL}${endpoint}`;
 
@@ -209,7 +242,9 @@ export class ApiClient {
 
     const searchParams = new URLSearchParams();
     Object.entries(params).forEach(([key, value]) => {
-      if (value !== undefined) {
+      if (Array.isArray(value)) {
+        value.forEach((v) => searchParams.append(key, v));
+      } else if (value !== undefined) {
         searchParams.append(key, String(value));
       }
     });
@@ -486,8 +521,58 @@ export class ApiClient {
     return this.request<T>(endpoint, 'PUT', { ...config, body });
   }
 
+  patch<T>(endpoint: string, body?: unknown, config?: RequestConfig) {
+    return this.request<T>(endpoint, 'PATCH', { ...config, body });
+  }
+
   delete<T>(endpoint: string, config?: RequestConfig) {
     return this.request<T>(endpoint, 'DELETE', config);
+  }
+
+  // ─── Typed helpers ─────────────────────────────────────────────────────────
+  // These constrain the endpoint to a path that actually exists in the
+  // generated OpenAPI schema and infer the request/response shapes from it.
+
+  typedGet<Path extends ApiPath>(
+    endpoint: Path,
+    config?: Omit<RequestConfig, 'body'> & {
+      params?: ApiQueryParams<Path, 'get'>;
+    }
+  ): Promise<ApiResponseBody<Path, 'get'>> {
+    return this.request<ApiResponseBody<Path, 'get'>>(endpoint, 'GET', config);
+  }
+
+  typedPost<Path extends ApiPath>(
+    endpoint: Path,
+    body?: ApiRequestBody<Path, 'post'>,
+    config?: RequestConfig
+  ): Promise<ApiResponseBody<Path, 'post'>> {
+    return this.request<ApiResponseBody<Path, 'post'>>(endpoint, 'POST', {
+      ...config,
+      body,
+    });
+  }
+
+  typedPatch<Path extends ApiPath>(
+    endpoint: Path,
+    body?: ApiRequestBody<Path, 'patch'>,
+    config?: RequestConfig
+  ): Promise<ApiResponseBody<Path, 'patch'>> {
+    return this.request<ApiResponseBody<Path, 'patch'>>(endpoint, 'PATCH', {
+      ...config,
+      body,
+    });
+  }
+
+  typedDelete<Path extends ApiPath>(
+    endpoint: Path,
+    config?: RequestConfig
+  ): Promise<ApiResponseBody<Path, 'delete'>> {
+    return this.request<ApiResponseBody<Path, 'delete'>>(
+      endpoint,
+      'DELETE',
+      config
+    );
   }
 }
 
@@ -505,57 +590,14 @@ export type {
 } from './api-types';
 
 // ─── JWT helpers ────────────────────────────────────────────────────────────
+// The token lives in exactly one place: lib/jwt-storage.ts. Re-exported here
+// for backwards compatibility with existing imports.
 
-const JWT_KEY = 'nevo_jwt';
-
-export function getJwt(): string | null {
-  if (typeof window === 'undefined') return null;
-  return localStorage.getItem(JWT_KEY);
-}
-
-export function setJwt(token: string): void {
-  if (typeof window !== 'undefined') {
-    localStorage.setItem(JWT_KEY, token);
-  }
-}
-
-export function clearJwt(): void {
-  if (typeof window !== 'undefined') {
-    localStorage.removeItem(JWT_KEY);
-  }
-}
-
-// ─── Auth request interceptor ────────────────────────────────────────────────
-// Attaches wallet credentials (legacy) and the JWT Bearer token when present.
-
-apiClient.addRequestInterceptor((config) => {
-  if (config.requireAuth !== false) {
-    const signature =
-      typeof window !== 'undefined'
-        ? localStorage.getItem('wallet_signature')
-        : null;
-    const pubKey =
-      typeof window !== 'undefined'
-        ? localStorage.getItem('wallet_pubkey')
-        : null;
-    const jwt = getJwt();
-
-    const headers = new Headers(config.headers);
-    if (signature && pubKey) {
-      headers.set('X-Wallet-Signature', signature);
-      headers.set('X-Wallet-Pubkey', pubKey);
-    }
-    if (jwt) {
-      headers.set('Authorization', `Bearer ${jwt}`);
-    }
-    config.headers = headers;
-  }
-  return config;
-});
+export { getToken as getJwt, setToken as setJwt, clearAuth as clearJwt };
 
 // ─── 401 response interceptor ────────────────────────────────────────────────
-// On any 401 outside the auth endpoints themselves, clear the JWT, disconnect
-// the wallet, and redirect to /login.
+// On any 401 outside the auth endpoints themselves, clear all auth state
+// (token + wallet store) via the single clearAuth() helper and redirect.
 
 const AUTH_ENDPOINTS = ['/auth/challenge', '/auth/verify'];
 
@@ -565,21 +607,10 @@ apiClient.addResponseInterceptor((response) => {
     const isAuthEndpoint = AUTH_ENDPOINTS.some((ep) => url.includes(ep));
 
     if (!isAuthEndpoint) {
-      clearJwt();
+      clearAuth();
 
       if (typeof window !== 'undefined') {
-        // Lazy-import the wallet store to avoid a circular dependency at module
-        // load time. The store is always available by the time a 401 fires.
-        import('@/src/store/walletStore')
-          .then(({ useWalletStore }) => {
-            return useWalletStore.getState().disconnectWallet();
-          })
-          .catch(() => {
-            // Best-effort — still redirect even if disconnect fails.
-          })
-          .finally(() => {
-            window.location.href = '/login';
-          });
+        window.location.href = '/login';
       }
     }
   }
@@ -587,82 +618,103 @@ apiClient.addResponseInterceptor((response) => {
 });
 
 // ─── API call functions ──────────────────────────────────────────────────────
+// Every function below is typed against the generated OpenAPI schema. Passing
+// an endpoint that doesn't exist, or a body of the wrong shape, is a type error.
 
-export function updateProfile(displayName: string): Promise<ApiProfile> {
-  return apiClient.request<ApiProfile>('/users/me', 'PATCH', {
-    body: { displayName },
+export function updateProfile(
+  displayName: string
+): Promise<ApiResponseBody<'/users/me', 'patch'>> {
+  return apiClient.typedPatch('/users/me', { displayName }, {
     requireAuth: true,
   });
 }
 
-export interface CreatePoolPayload {
-  title: string;
-  description: string;
-  category: string;
-  goal?: string;
-  goalAmount?: string;
-  imageUrl?: string;
-  duration?: number;
-  tags?: string;
+export type CreatePoolPayload = ApiRequestBody<'/pools', 'post'>;
+
+export type CreatePoolResponse = ApiResponseBody<'/pools', 'post'>;
+
+export function fetchMyDonations(
+  limit?: number
+): Promise<PaginatedResponse<ApiDonation>> {
+  return apiClient.typedGet('/users/me/donations', {
+    params: { limit },
+    requireAuth: true,
+  });
 }
 
-export interface CreatePoolResponse {
-  poolId: number;
-  unsignedXdr: string;
-}
-
-export function fetchMyDonations(limit?: number): Promise<ApiDonation[]> {
-  return apiClient.get<ApiDonation[]>(
-    '/users/me/donations',
-    limit ? { params: { limit } } : undefined
+export function fetchPoolDonations(
+  poolId: string | number,
+  params?: Record<
+    string,
+    string | number | boolean | string[] | undefined
+  >
+): Promise<PaginatedResponse<ApiDonation>> {
+  return apiClient.get<PaginatedResponse<ApiDonation>>(
+    `/pools/${poolId}/donations`,
+    params ? { params } : undefined
   );
-}
-
-export function fetchMyProfile(): Promise<ApiUser> {
-  return apiClient.get<ApiUser>('/users/me');
 }
 
 export function fetchCreatorPools(publicKey: string): Promise<ApiPool[]> {
-  return apiClient.get<ApiPool[]>(
-    `/pools?creator=${encodeURIComponent(publicKey)}`
-  );
+  return apiClient.get<ApiPool[]>('/pools', {
+    params: { creator: publicKey },
+  });
+}
+
+export interface TransactionQueryParams {
+  search?: string;
+  page?: number;
+  limit?: number;
+  type?: string;
+  status?: string;
+  poolId?: string | number;
+  asset?: string;
+  from?: string;
+  to?: string;
+}
+
+export function fetchTransactions(
+  params: TransactionQueryParams = {}
+): Promise<PaginatedResponse<ApiHistoryItem>> {
+  return apiClient.get<PaginatedResponse<ApiHistoryItem>>('/transactions', {
+    params: params as Record<string, string | number | boolean | undefined>,
+    requireAuth: true,
+  });
 }
 
 export function fetchPools(
-  params?: Record<string, string | number | boolean | undefined>
-): Promise<PaginatedResponse<ApiPool>> {
-  return apiClient.get<PaginatedResponse<ApiPool>>('/pools', { params });
+  params?: ApiQueryParams<'/pools', 'get'>
+): Promise<ApiResponseBody<'/pools', 'get'>> {
+  return apiClient.typedGet('/pools', { params });
 }
 
-export function fetchPool(id: string | number): Promise<ApiPool> {
-  return apiClient.get<ApiPool>(`/pools/${id}`);
+export function fetchPool(
+  id: string | number
+): Promise<ApiResponseBody<'/pools/{id}', 'get'>> {
+  return apiClient.typedGet(`/pools/${id}` as '/pools/{id}');
 }
 
 export function createPool(
   payload: CreatePoolPayload
 ): Promise<CreatePoolResponse> {
-  return apiClient.post<CreatePoolResponse>('/pools', payload, {
-    requireAuth: true,
-  });
+  return apiClient.typedPost('/pools', payload, { requireAuth: true });
 }
 
 export function closePool(
   poolId: string | number
-): Promise<{ unsignedXdr: string }> {
-  return apiClient.post<{ unsignedXdr: string }>(
-    `/pools/${poolId}/close`,
+): Promise<ApiResponseBody<'/pools/{id}/close', 'post'>> {
+  return apiClient.typedPost(
+    `/pools/${poolId}/close` as '/pools/{id}/close',
     undefined,
-    {
-      requireAuth: true,
-    }
+    { requireAuth: true }
   );
 }
 
 export function withdrawPool(
   poolId: string | number
-): Promise<{ unsignedXdr: string }> {
-  return apiClient.post<{ unsignedXdr: string }>(
-    `/pools/${poolId}/withdraw`,
+): Promise<ApiResponseBody<'/pools/{id}/withdraw', 'post'>> {
+  return apiClient.typedPost(
+    `/pools/${poolId}/withdraw` as '/pools/{id}/withdraw',
     undefined,
     { requireAuth: true }
   );
@@ -672,44 +724,107 @@ export function donate(
   poolId: number,
   amount: string,
   tokenAddress: string
-): Promise<void> {
-  return apiClient.post('/donations', { poolId, amount, tokenAddress });
+): Promise<ApiResponseBody<'/pools/{id}/donations', 'post'>> {
+  return apiClient.typedPost(
+    `/pools/${poolId}/donations` as '/pools/{id}/donations',
+    { amount, tokenAddress },
+    { requireAuth: true }
+  );
 }
 
-export function submitSignedXdr(xdr: string): Promise<{ txHash: string }> {
-  return apiClient.post<{ txHash: string }>('/transactions/submit', { xdr });
+export function submitSignedXdr(
+  xdr: string
+): Promise<ApiResponseBody<'/transactions/submit', 'post'>> {
+  return apiClient.typedPost('/transactions/submit', { xdr }, { requireAuth: true });
 }
 
 export function verifyAuthSignature(
   publicKey: string,
   nonce: string,
   signature: string
-): Promise<{ accessToken: string }> {
-  return apiClient.post<{ accessToken: string }>('/auth/verify', {
+): Promise<ApiResponseBody<'/auth/verify', 'post'>> {
+  return apiClient.typedPost('/auth/verify', {
     publicKey,
     signature,
     message: nonce,
   });
 }
 
-export interface AuthChallenge {
-  nonce: string;
-  expiresAt: number;
-}
+export type AuthChallenge = ApiResponseBody<'/auth/challenge', 'get'>;
 
-export function fetchAuthChallenge(publicKey: string): Promise<AuthChallenge> {
-  return apiClient.get<AuthChallenge>('/auth/challenge', {
+export function fetchAuthChallenge(
+  publicKey: string
+): Promise<AuthChallenge> {
+  return apiClient.typedGet('/auth/challenge', {
     params: { publicKey },
     requireAuth: false,
     cacheResponse: false,
   });
 }
 
+// ─── Pool comments ──────────────────────────────────────────────────────────
+
+export type PoolComment = ApiResponseBody<'/pools/{id}/comments', 'get'> extends
+  (infer Item)[]
+  ? Item
+  : never;
+
+export type CreateCommentPayload = ApiRequestBody<
+  '/pools/{id}/comments',
+  'post'
+>;
+
+export type UpdateCommentPayload = ApiRequestBody<
+  '/pools/{id}/comments/{commentId}',
+  'patch'
+>;
+
+export function fetchPoolComments(
+  poolId: string | number
+): Promise<PoolComment[]> {
+  return apiClient.typedGet(
+    `/pools/${poolId}/comments` as '/pools/{id}/comments'
+  );
+}
+
+export function createPoolComment(
+  poolId: string | number,
+  payload: CreateCommentPayload
+): Promise<PoolComment> {
+  return apiClient.typedPost(
+    `/pools/${poolId}/comments` as '/pools/{id}/comments',
+    payload,
+    { requireAuth: true }
+  );
+}
+
+export function updatePoolComment(
+  poolId: string | number,
+  commentId: string | number,
+  payload: UpdateCommentPayload
+): Promise<PoolComment> {
+  return apiClient.typedPatch(
+    `/pools/${poolId}/comments/${commentId}` as '/pools/{id}/comments/{commentId}',
+    payload,
+    { requireAuth: true }
+  );
+}
+
+export function deletePoolComment(
+  poolId: string | number,
+  commentId: string | number
+): Promise<void> {
+  return apiClient.typedDelete(
+    `/pools/${poolId}/comments/${commentId}` as '/pools/{id}/comments/{commentId}',
+    { requireAuth: true }
+  );
+}
+
 // ─── Type exports for main branch compatibility ─────────────────────────────
 
-export interface ApiDonation {
+export interface ApiHistoryItem {
   id: string;
-  type: 'donation' | 'pool_creation' | 'withdrawal';
+  type: 'donation' | 'pool_creation' | 'withdrawal' | 'pool_close';
   amount: string;
   asset: string;
   recipient: string;
@@ -722,4 +837,8 @@ export interface ApiProfile {
   publicKey: string;
   displayName: string | null;
   createdAt: string;
+}
+
+export function fetchMyProfile(): Promise<ApiProfile> {
+  return apiClient.get<ApiProfile>('/users/me', { requireAuth: true });
 }

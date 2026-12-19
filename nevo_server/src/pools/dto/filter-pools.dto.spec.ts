@@ -5,6 +5,7 @@ import { ContractService } from '../../contract/contract.service';
 import { PoolStatus } from '../pool.entity';
 import { PoolsController } from '../pools.controller';
 import { PoolsService } from '../pools.service';
+import { PoolSortOrder } from './filter-pools.dto';
 
 /**
  * Pins down the GET /pools query contract as it behaves under the global
@@ -43,6 +44,23 @@ describe('FilterPoolsDto (GET /pools query contract)', () => {
   afterEach(async () => {
     await app.close();
     jest.clearAllMocks();
+  });
+
+  it('validates the creator and search length', async () => {
+    const creator = 'GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF';
+    await request(app.getHttpServer())
+      .get('/pools')
+      .query({ creator })
+      .expect(200);
+    expect(findAll).toHaveBeenCalledWith(expect.objectContaining({ creator }));
+    await request(app.getHttpServer())
+      .get('/pools')
+      .query({ creator: 'invalid' })
+      .expect(400);
+    await request(app.getHttpServer())
+      .get('/pools')
+      .query({ search: 'a'.repeat(201) })
+      .expect(400);
   });
 
   it('applies the declared defaults when no query parameters are given', async () => {
@@ -115,7 +133,15 @@ describe('FilterPoolsDto (GET /pools query contract)', () => {
     expect(findAll).not.toHaveBeenCalled();
   });
 
-  it('rejects unknown query parameters with 400', async () => {
+  it.each(Object.values(PoolSortOrder))('accepts sortBy=%s', async (sortBy) => {
+    await request(app.getHttpServer())
+      .get('/pools')
+      .query({ sortBy })
+      .expect(200);
+    expect(findAll).toHaveBeenCalledWith(expect.objectContaining({ sortBy }));
+  });
+
+  it('rejects an invalid sort option with 400', async () => {
     await request(app.getHttpServer())
       .get('/pools')
       .query({ sortBy: 'largest' })

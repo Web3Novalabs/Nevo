@@ -1,5 +1,6 @@
-import { IsHexadecimal, IsNotEmpty, IsString, Matches } from 'class-validator';
+import { IsNotEmpty, IsString, Matches } from 'class-validator';
 import { STELLAR_PUBLIC_KEY } from '../../common/stellar-public-key.js';
+import { AUTH_SIGNATURE } from '../signature-format.js';
 
 /**
  * Body of `POST /auth/verify`: the wallet's answer to the challenge issued by
@@ -19,10 +20,16 @@ export class VerifyAuthDto {
   })
   publicKey: string;
 
-  /** Hex-encoded Ed25519 signature over `message`. */
+  /**
+   * Base64 SEP-53 signature of `message` (what wallets return), or a hex
+   * signature over the raw message bytes (legacy, for scripted clients).
+   */
   @IsString()
   @IsNotEmpty()
-  @IsHexadecimal()
+  @Matches(AUTH_SIGNATURE, {
+    message:
+      'signature must be a 64-byte signature encoded as base64 (SEP-53) or hex',
+  })
   signature: string;
 
   /** The nonce previously returned by `GET /auth/challenge`. */

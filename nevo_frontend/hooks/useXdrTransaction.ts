@@ -2,6 +2,7 @@
 
 import { useCallback, useState } from 'react';
 import { signTransaction } from '@/lib/stellar';
+import { submitSignedXdr } from '@/lib/api-client';
 
 type TxStatus = 'idle' | 'signing' | 'submitting' | 'success' | 'error';
 
@@ -12,7 +13,7 @@ type SubmitXdrFn = (
   signedXdr: string
 ) => Promise<string | { txHash?: string; hash?: string }>;
 
-function extractUnsignedXdr(payload: XdrPayload): string {
+export function extractUnsignedXdr(payload: XdrPayload): string {
   if (typeof payload === 'string') {
     return payload;
   }
@@ -20,7 +21,7 @@ function extractUnsignedXdr(payload: XdrPayload): string {
   return payload.unsignedXdr;
 }
 
-function extractTxHash(
+export function extractTxHash(
   result: string | { txHash?: string; hash?: string }
 ): string {
   if (typeof result === 'string') {
@@ -28,6 +29,13 @@ function extractTxHash(
   }
 
   return result.txHash ?? result.hash ?? '';
+}
+
+// TODO(#1737): map contract codes and RPC timeouts to user-facing messages
+function toUserMessage(err: unknown): string {
+  const raw = err instanceof Error ? err.message : 'Failed to submit transaction';
+  if (/declin|reject/i.test(raw)) return 'You declined the transaction in your wallet.';
+  return raw;
 }
 
 export function useXdrTransaction() {
@@ -54,8 +62,7 @@ export function useXdrTransaction() {
         setStatus('success');
         return hash;
       } catch (err) {
-        const message =
-          err instanceof Error ? err.message : 'Failed to submit transaction';
+        const message = toUserMessage(err);
         setError(message);
         setStatus('error');
         throw err;
@@ -64,8 +71,15 @@ export function useXdrTransaction() {
     []
   );
 
+  const signAndSubmit = useCallback(
+    (unsignedXdr: string, _publicKey?: string) =>
+      submit(async () => unsignedXdr, submitSignedXdr),
+    [submit]
+  );
+
   return {
     submit,
+    signAndSubmit,
     status,
     txHash,
     error,
