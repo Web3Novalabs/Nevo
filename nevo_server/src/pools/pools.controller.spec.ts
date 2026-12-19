@@ -9,7 +9,6 @@ import { ContractService } from '../contract/contract.service';
 import { JwtStrategy } from '../auth/jwt.strategy';
 import { UsersService } from '../users/users.service';
 import { FilterPoolsDto } from './dto/filter-pools.dto';
-import { CreatePoolDto } from './dto/create-pool.dto';
 import { UpdatePoolDto } from './dto/update-pool.dto';
 import { DonatePoolDto } from './dto/donate-pool.dto';
 
@@ -45,6 +44,7 @@ describe('PoolsController', () => {
           useValue: {
             buildDonateTransaction: jest.fn(),
             buildClosePoolTransaction: jest.fn(),
+            getPoolOnChain: jest.fn(),
           },
         },
         {
@@ -91,25 +91,6 @@ describe('PoolsController', () => {
     });
   });
 
-  describe('create', () => {
-    it('should create a pool', async () => {
-      const dto: CreatePoolDto = {
-        contractPoolId: '1',
-        creatorWallet: 'GCREATOR',
-        title: 'Test Pool',
-        description: 'Test Description',
-        goal: '1000000000',
-      };
-      const mockPool = { contractPoolId: '1', ...dto };
-      jest.spyOn(service, 'create').mockResolvedValue(mockPool);
-
-      const result = await controller.create(dto);
-
-      expect(result).toEqual(mockPool);
-      expect(service.create).toHaveBeenCalledWith(dto);
-    });
-  });
-
   describe('updateMeta', () => {
     it('should update pool metadata', async () => {
       const dto: UpdatePoolDto = { description: 'Updated description' };
@@ -142,6 +123,47 @@ describe('PoolsController', () => {
   });
 });
 
+// ---------------------------------------------------------------------------
+// Issue #1696 — POST /pools: JWT auth, on-chain sponsor verification, 409
+// ---------------------------------------------------------------------------
+
+describe('PoolsController (create — Issue #1696)', () => {
+  let app: INestApplication;
+  let poolsService: {
+    findByContractId: jest.Mock;
+    create: jest.Mock;
+  };
+  let contractService: {
+    getPoolOnChain: jest.Mock;
+  };
+  const jwtSecret = process.env.JWT_SECRET ?? 'dev-secret';
+
+  /**
+   * Signs a minimal JWT whose `sub` claim is the given public key.
+   * The JwtStrategy maps `payload.sub` → `publicKey` when `publicKey` is absent.
+   */
+  const signToken = (sub: string) =>
+    new JwtService({ secret: jwtSecret }).sign({ sub, tokenVersion: 0 });
+
+  /**
+   * Minimal valid CreatePoolDto payload (without `creatorWallet` — it must
+   * be derived from the JWT and not accepted from the body).
+   */
+  const validBody = {
+    contractPoolId: '42',
+    creatorWallet: 'GCREATOR1234567890123456789012345678789012345678901234',
+    title: 'My Pool',
+    description: 'A pool description',
+    goal: '1000000000',
+  };
+
+  beforeEach(async () => {
+    poolsService = {
+      findByContractId: jest.fn(),
+      create: jest.fn(),
+    };
+    contractService = {
+      getPoolOnChain: jest.fn(),
 describe('PoolsController (updateMeta auth)', () => {
   let app: INestApplication;
   let poolsService: {
@@ -165,6 +187,9 @@ describe('PoolsController (updateMeta auth)', () => {
       controllers: [PoolsController],
       providers: [
         { provide: PoolsService, useValue: poolsService },
+        { provide: DonationsService, useValue: {} },
+        { provide: ContractService, useValue: contractService },
+        { provide: JwtService, useValue: {} },
         { provide: ContractService, useValue: {} },
         {
           provide: UsersService,
@@ -187,6 +212,160 @@ describe('PoolsController (updateMeta auth)', () => {
   afterEach(async () => {
     await app.close();
   });
+
+  // ── (1) Unauthenticated request returns 401 ──────────────────────────────
+
+  it('rejects an unauthenticated POST /pools with 401', async () => {
+    await request(app.getHttpServer()).post('/pools').send(validBody).expect(401);
+
+    expect(poolsService.findByContractId).not.toHaveBeenCalled();
+    expect(contractService.getPoolOnChain).not.toHaveBeenCalled();
+    expect(poolsService.create).not.toHaveBeenCalled();
+  });
+
+  // ── (2) Duplicate contractPoolId returns 409 ─────────────────────────────
+
+  it('returns 409 Conflict when contractPoolId is already registered', async () => {
+    poolsService.findByContractId.mockResolvedValue({
+      contractPoolId: '42',
+      creatorWallet: 'GCREATOR1234567890123456789012345678789012345678901234',
+    });
+    const token = signToken('GCREATOR1234567890123456789012345678789012345678901234');
+
+    await request(app.getHttpServer())
+      .post('/pools')
+      .set('Authorization', `Bearer ${token}`)
+      .send(validBody)
+      .expect(409);
+
+    expect(contractService.getPoolOnChain).not.toHaveBeenCalled();
+    expect(poolsService.create).not.toHaveBeenCalled();
+  });
+
+  // ── (3) Non-existent on-chain pool returns 404 ───────────────────────────
+
+  it('returns 404 when the on-chain pool does not exist', async () => {
+    poolsService.findByContractId.mockResolvedValue(null);
+    contractService.getPoolOnChain.mockResolvedValue(null);
+    const token = signToken('GCREATOR1234567890123456789012345678789012345678901234');
+
+    await request(app.getHttpServer())
+      .post('/pools')
+      .set('Authorization', `Bearer ${token}`)
+      .send(validBody)
+      .expect(404);
+
+    expect(poolsService.create).not.toHaveBeenCalled();
+  });
+
+  // ── (4) Mismatched on-chain sponsor returns 403 ───────────────────────────
+
+  it('returns 403 when the authenticated wallet is not the on-chain sponsor', async () => {
+    poolsService.findByContractId.mockResolvedValue(null);
+    contractService.getPoolOnChain.mockResolvedValue({
+      id: 42,
+      creator: 'GCREATOR1234567890123456789012345678789012345678901234', // real owner
+      goal: 1000000000n,
+      collected: 0n,
+      closed: false,
+    });
+    // Attacker signs in as a different wallet
+    const token = signToken('GATTACKER234567890123456789012345678789012345678901');
+
+    await request(app.getHttpServer())
+      .post('/pools')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ ...validBody, contractPoolId: '42' })
+      .expect(403);
+
+    expect(poolsService.create).not.toHaveBeenCalled();
+  });
+
+  // ── (5) Valid creation by the on-chain sponsor succeeds (201) ─────────────
+
+  it('creates the pool and returns 201 when the JWT wallet matches the on-chain sponsor', async () => {
+    const sponsorWallet = 'GCREATOR1234567890123456789012345678789012345678901234';
+    poolsService.findByContractId.mockResolvedValue(null);
+    contractService.getPoolOnChain.mockResolvedValue({
+      id: 42,
+      creator: sponsorWallet,
+      goal: 1000000000n,
+      collected: 0n,
+      closed: false,
+    });
+    poolsService.create.mockResolvedValue({
+      contractPoolId: '42',
+      creatorWallet: sponsorWallet,
+      title: 'My Pool',
+      description: 'A pool description',
+      goal: '1000000000',
+    });
+    const token = signToken(sponsorWallet);
+
+    const res = await request(app.getHttpServer())
+      .post('/pools')
+      .set('Authorization', `Bearer ${token}`)
+      .send(validBody)
+      .expect(201);
+
+    expect(res.body.contractPoolId).toBe('42');
+    // creatorWallet in the saved record must come from the JWT, not the body.
+    expect(poolsService.create).toHaveBeenCalledWith(
+      expect.objectContaining({ creatorWallet: sponsorWallet }),
+    );
+  });
+
+  // ── (6) creatorWallet in the body is ignored; JWT wallet is used ──────────
+
+  it('ignores a client-supplied creatorWallet and uses the JWT wallet instead', async () => {
+    const sponsorWallet = 'GCREATOR1234567890123456789012345678789012345678901234';
+    poolsService.findByContractId.mockResolvedValue(null);
+    contractService.getPoolOnChain.mockResolvedValue({
+      id: 42,
+      creator: sponsorWallet,
+      goal: 1000000000n,
+      collected: 0n,
+      closed: false,
+    });
+    poolsService.create.mockResolvedValue({
+      contractPoolId: '42',
+      creatorWallet: sponsorWallet,
+    });
+    const token = signToken(sponsorWallet);
+
+    await request(app.getHttpServer())
+      .post('/pools')
+      .set('Authorization', `Bearer ${token}`)
+      // body supplies a different wallet — it must be ignored
+      .send({ ...validBody, creatorWallet: 'GATTACKER234567890123456789012345678789012345678901' })
+      .expect(201);
+
+    // The service must have been called with the JWT wallet, not the body wallet.
+    expect(poolsService.create).toHaveBeenCalledWith(
+      expect.objectContaining({ creatorWallet: sponsorWallet }),
+    );
+  });
+
+  // ── (7) Non-numeric contractPoolId is rejected as 404 ────────────────────
+
+  it('returns 404 when contractPoolId is not a valid number', async () => {
+    poolsService.findByContractId.mockResolvedValue(null);
+    const token = signToken('GCREATOR1234567890123456789012345678789012345678901234');
+
+    await request(app.getHttpServer())
+      .post('/pools')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ ...validBody, contractPoolId: 'not-a-number' })
+      .expect(404);
+
+    expect(contractService.getPoolOnChain).not.toHaveBeenCalled();
+    expect(poolsService.create).not.toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Withdraw auth tests
+// ---------------------------------------------------------------------------
 
   it('rejects an unauthenticated update with 401', async () => {
     await request(app.getHttpServer()).patch('/pools/1').send(dto).expect(401);
@@ -328,6 +507,10 @@ describe('PoolsController (withdraw auth)', () => {
   });
 });
 
+// ---------------------------------------------------------------------------
+// Close auth tests
+// ---------------------------------------------------------------------------
+
 describe('PoolsController (close auth)', () => {
   let app: INestApplication;
   let poolsService: {
@@ -424,6 +607,10 @@ describe('PoolsController (close auth)', () => {
     expect(poolsService.buildClosePoolTx).not.toHaveBeenCalled();
   });
 });
+
+// ---------------------------------------------------------------------------
+// Donate auth tests
+// ---------------------------------------------------------------------------
 
 describe('PoolsController (donate auth)', () => {
   let app: INestApplication;

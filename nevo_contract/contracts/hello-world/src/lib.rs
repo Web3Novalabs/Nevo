@@ -144,6 +144,11 @@ const CONTRACT_PAUSED: Symbol = symbol_short!("paused");
 const CONTRACT_UNPAUSED: Symbol = symbol_short!("unpaused");
 // Issue #1661: milestone release tracking
 const MILESTONE_RELEASED: Symbol = symbol_short!("mile_rel");
+// Issue #1670: events for previously un-instrumented state-changing operations
+const POOL_TOKEN_SET: Symbol = symbol_short!("pool_tok");
+const POOL_SAVED: Symbol = symbol_short!("pool_saved");
+const POOL_SCHOOL_LINKED: Symbol = symbol_short!("schl_lnkd");
+const FUNDS_WITHDRAWN: Symbol = symbol_short!("funds_wdwn");
 
 /// Current contract release version. Bumped on every release so off-chain
 /// clients can detect which contract build is deployed.
@@ -1003,6 +1008,16 @@ impl Contract {
     }
 
     /// Create a new sponsorship pool linked to a registered school.
+    ///
+    /// # Authorization
+    /// Both `creator` and `school` must authorize this call.  Requiring the
+    /// school's authorization prevents an arbitrary caller from linking a
+    /// registered school to a pool without that school's consent (issue #1674).
+    ///
+    /// # Panics
+    /// - `ContractError::SchoolNotRegistered` if `school` has not been
+    ///   registered by the platform admin via [`Contract::register_school`].
+    /// - Authorization error if `creator` or `school` does not authorize.
     pub fn create_pool_for_school(
         env: Env,
         creator: Address,
@@ -1014,6 +1029,9 @@ impl Contract {
     ) -> u32 {
         require_not_paused(&env);
         creator.require_auth();
+        // Issue #1674: the school must also authorize the linkage so it cannot
+        // be attached to a pool without its explicit consent.
+        school.require_auth();
 
         if !Self::is_school_registered(env.clone(), school.clone()) {
             env.panic_with_error(ContractError::SchoolNotRegistered);
@@ -1028,6 +1046,13 @@ impl Contract {
             application_deadline,
         );
         let pool_school_key = (Symbol::new(&env, POOL_SCHOOL_PREFIX), pool_id);
+        env.storage().persistent().set(&pool_school_key, &school);
+        extend_persistent_ttl(&env, &pool_school_key);
+
+        // Issue #1670: emit school-pool-linked event
+        env.events()
+            .publish((POOL_SCHOOL_LINKED, pool_id), (school.clone(),));
+
         put_persistent(&env, &pool_school_key, &school);
         pool_id
     }
@@ -1136,6 +1161,12 @@ impl Contract {
 
         pool.sponsor.require_auth();
         let token_key = (Symbol::new(&env, POOL_TOKEN_PREFIX), pool_id);
+        env.storage().persistent().set(&token_key, &token_address);
+        extend_persistent_ttl(&env, &token_key);
+
+        // Issue #1670: emit pool-token-set event
+        env.events()
+            .publish((POOL_TOKEN_SET, pool_id), (pool.sponsor.clone(), token_address));
         put_persistent(&env, &token_key, &token_address);
     }
 
@@ -2197,6 +2228,12 @@ impl Contract {
         token_client.transfer(&env.current_contract_address(), &pool.sponsor, &surplus);
 
         pool.collected -= surplus;
+        env.storage().persistent().set(&pool_id, &pool);
+        extend_persistent_ttl(&env, &pool_id);
+
+        // Issue #1670: emit funds-withdrawn event
+        env.events()
+            .publish((FUNDS_WITHDRAWN, pool_id), (pool.sponsor.clone(), surplus, pool.collected));
         put_persistent(&env, &pool_id, &pool);
     }
 
@@ -3401,6 +3438,9 @@ mod test_issue_1659_application_status_guards;
 mod test_issue_1651_1653;
 
 
+mod test_issue_1652_application_deadline;
+mod test_issue_1674_school_auth;
+mod test_issue_1670_events;
 // TODO: port to current testutils API
 // mod test_issue_1652_application_deadline;
 // mod test_issue_1652_application_deadline; // TODO: port to current soroban-sdk testutils API

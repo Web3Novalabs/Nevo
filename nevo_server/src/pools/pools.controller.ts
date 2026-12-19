@@ -1,5 +1,6 @@
 import {
   Body,
+  ConflictException,
   ValidationPipe,
   Controller,
   ForbiddenException,
@@ -15,6 +16,7 @@ import {
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
+  ApiConflictResponse,
   ApiCreatedResponse,
   ApiForbiddenResponse,
   ApiNotFoundResponse,
@@ -90,18 +92,64 @@ export class PoolsController {
   @ApiOperation({
     summary: 'Create a pool record',
     description:
-      'Stores the off-chain record for a pool that already exists on-chain.',
+      'Stores the off-chain record for a pool that already exists on-chain. ' +
+      'The caller must be authenticated; `creatorWallet` is derived from the JWT ' +
+      'rather than the request body. The on-chain pool must exist and its sponsor ' +
+      'must match the authenticated wallet.',
   })
   @ApiCreatedResponse({
     description: 'The created pool.',
     type: PoolResponseDto,
   })
+  @ApiConflictResponse({
+    description: 'A pool with this contractPoolId already exists.',
+  })
+  @ApiForbiddenResponse({
+    description:
+      'Authenticated wallet is not the on-chain sponsor of this pool.',
+  })
+  @ApiNotFoundResponse({
+    description: 'No on-chain pool with that contractPoolId.',
+  })
+  @ApiBearerAuth('bearer')
+  @UseGuards(JwtAuthGuard)
   @Post()
-  create(
+  async create(
     @Body(new ValidationPipe({ transform: true, whitelist: true }))
     dto: CreatePoolDto,
+    @Req() req: Request & { user: JwtPayload },
   ) {
-    return this.poolsService.create(dto);
+    const callerWallet = req.user.publicKey;
+
+    // Reject if already registered (HTTP 409).
+    const existing = await this.poolsService.findByContractId(
+      dto.contractPoolId,
+    );
+    if (existing) {
+      throw new ConflictException(
+        `Pool with contractPoolId '${dto.contractPoolId}' is already registered`,
+      );
+    }
+
+    // Verify the on-chain pool exists and that its sponsor matches the caller.
+    const poolIdNum = parseInt(dto.contractPoolId, 10);
+    if (Number.isNaN(poolIdNum)) {
+      throw new NotFoundException('Pool not found on-chain');
+    }
+
+    const onChainPool = await this.contractService.getPoolOnChain(poolIdNum);
+    if (!onChainPool) {
+      throw new NotFoundException('Pool not found on-chain');
+    }
+
+    if (onChainPool.creator !== callerWallet) {
+      throw new ForbiddenException(
+        'Authenticated wallet is not the on-chain sponsor of this pool',
+      );
+    }
+
+    // Ignore any client-supplied creatorWallet; use the verified on-chain value.
+    return this.poolsService.create({ ...dto, creatorWallet: callerWallet });
   }
 
   @ApiOperation({
