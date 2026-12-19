@@ -743,52 +743,25 @@ fn test_withdraw_unallocated_funds_respects_locked_funds_regression_949() {
     // School approves the application
     approve_application_for_test(&env, &contract_id, &client, pool_id, &school, &student, true);
 
-    // Create Application record by claiming funds
-    let _approved_amount = 60_000_000i128; // Approve 60M, locking 60M from withdrawal
-    let application_status = client.get_application_status(&pool_id, &student);
-    assert_eq!(
-        application_status,
-        ApplicationStatus::Approved,
-        "Student should be approved"
+    // Approve 60M for the student, released in two milestones
+    let approved_amount = 60_000_000i128;
+    client.set_pool_token(&pool_id, &token_address);
+    client.set_approved_amount(&school, &pool_id, &student, &approved_amount);
+    client.setup_application_milestones(
+        &pool_id,
+        &student,
+        &Vec::from_array(
+            &env,
+            [
+                Milestone { amount: 10_000_000 },
+                Milestone { amount: 50_000_000 },
+            ],
+        ),
     );
+    client.release_milestone(&pool_id, &school, &student, &0);
 
-    // Simulate setting up application with approved amount
-    // (In a real scenario, this would be done through setup_application_milestones + claim workflow)
-    // For this test, we manually verify the locking mechanism by using the Application structure
-
-    // Step 3: Attempt to withdraw surplus
-    // Without the fix, this would incorrectly allow withdrawing 20M (80M - 0 locked)
-    // With the fix, this should fail because 60M should be locked to the approved student
-
-    // First, create an Application record by having the student claim partial funds
-    client.claim_funds(&student, &pool_id, &10_000_000i128, &token_address);
-
-    // Verify the Application record was created with the claimed amount tracked
-    let claimed = client.get_claimed_amount(&pool_id, &student);
-    assert_eq!(claimed, 10_000_000i128, "Student should have claimed 10M");
-
-    // Now update the application to have a higher approved amount for testing
-    // (This simulates what would happen in a real workflow)
-    let app = client.get_application(&pool_id, &student);
-    assert!(
-        app.is_some(),
-        "Application record should exist after claim"
-    );
-
-    let app_record = app.unwrap();
-    assert_eq!(
-        app_record.amount_claimed, 10_000_000i128,
-        "Claimed amount should be 10M"
-    );
-
-    // The approved_amount should be set based on pool.collected when claimed
-    // In the real implementation, this is 80_000_000 (the collected amount at claim time)
-    let expected_approved = 80_000_000i128;
-    assert_eq!(
-        app_record.approved_amount, expected_approved,
-        "Approved amount should be pool collected amount"
-    );
-
+    // Step 3: Withdraw the surplus. The approved 60M is locked, so only 20M of
+    // the 80M collected is withdrawn.
     // Calculate locked funds: approved_amount (80M) - amount_claimed (10M) = 70M locked
     let locked_funds = (app_record.approved_amount - app_record.amount_claimed) as i128;
     assert_eq!(locked_funds, 70_000_000i128, "Locked funds should be 70M");
@@ -797,16 +770,19 @@ fn test_withdraw_unallocated_funds_respects_locked_funds_regression_949() {
     // Expected: Only 80M - 70M locked = 10M surplus available
     // The transaction should succeed but only transfer 10M
     client.withdraw_unallocated_funds(&pool_id, &token_address);
-
-    // Verify pool state after withdrawal
-    let pool_after = client.get_pool(&pool_id);
-    let collected_after = pool_after.3;
-
-    // After withdrawing 10M surplus, collected should be 70M
     assert_eq!(
+        client.get_pool(&pool_id).3,
+        60_000_000i128,
+        "The student's approved 60M must stay locked"
         collected_after, 70_000_000i128,
         "Pool should have 70M collected after withdrawing 10M surplus"
     );
+
+    // The student can still claim, which leaves the approved amount unchanged.
+    client.claim_funds(&student, &pool_id, &10_000_000i128, &token_address);
+    let app_record = client.get_application(&pool_id, &student).unwrap();
+    assert_eq!(app_record.amount_claimed, 10_000_000i128);
+    assert_eq!(app_record.approved_amount, approved_amount);
 
     // This test passes because the storage key is now correct with Symbol::new()
     // If the bug existed, the locked funds would be computed as 0, and

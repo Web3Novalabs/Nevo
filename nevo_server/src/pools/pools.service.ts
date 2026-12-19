@@ -12,7 +12,19 @@ export interface ChainPoolData {
   contractPoolId: string;
   creatorWallet: string;
   goal: string;
+  title?: string;
+  description?: string;
 }
+
+/** Length of the `pools.title` column. */
+const MAX_TITLE_LENGTH = 255;
+
+/**
+ * Makes an on-chain string safe to store. Contract strings may contain NUL
+ * bytes, which Postgres text rejects; a failed insert would stop the event
+ * sync from advancing past the event.
+ */
+const toStoredText = (text = ''): string => text.replaceAll('\0', '');
 
 @Injectable()
 export class PoolsService {
@@ -29,9 +41,10 @@ export class PoolsService {
    * Creates or updates the local record of a pool observed on-chain.
    *
    * An existing pool (matched on `contractPoolId`) has its creator and goal
-   * refreshed; off-chain metadata such as title, description and image is left
-   * untouched. A pool seen for the first time is inserted with empty metadata
-   * and zero raised, ready to be filled in later.
+   * refreshed; metadata such as title, description and image is left
+   * untouched, since the creator may have edited it off-chain. A pool seen for
+   * the first time is inserted with its on-chain title and description (the
+   * title cut to the column length) and zero raised.
    * @param data Pool fields read from the contract.
    * @returns The saved pool entity.
    */
@@ -51,8 +64,8 @@ export class PoolsService {
         contractPoolId: data.contractPoolId,
         creatorWallet: data.creatorWallet,
         goal: data.goal,
-        title: '',
-        description: '',
+        title: toStoredText(data.title).slice(0, MAX_TITLE_LENGTH),
+        description: toStoredText(data.description),
         category: '',
         status: PoolStatus.Active,
         raised: '0',

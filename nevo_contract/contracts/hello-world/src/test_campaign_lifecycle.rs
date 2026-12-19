@@ -171,6 +171,7 @@ fn test_campaign_create_with_fee() {
     client.set_admin(&admin);
     let fee_token = create_token(&env, 500_000i128, &creator);
     client.set_creation_fee(&admin, &500_000i128);
+    client.set_crowdfunding_token(&admin, &fee_token);
 
     assert_eq!(client.get_creation_fee(), 500_000i128);
 

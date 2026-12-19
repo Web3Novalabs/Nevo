@@ -361,12 +361,10 @@ fn test_error_application_not_approved() {
 
 // ── Error #26: OverdrawAttempt ────────────────────────────────────────────────
 
-/// (1) OverdrawAttempt is triggered when claiming more than the pool has
-///     collected. Without released milestones, MilestonesNotReleased (#32) fires
-///     first — both errors correctly reject the over-claim, confirming the
-///     contract's guards are in place.
+/// (1) OverdrawAttempt is triggered when claiming more than the student's
+///     approved amount, which is zero here.
 #[test]
-#[should_panic]
+#[should_panic(expected = "Error(Contract, #26)")]
 fn test_error_overdraw_attempt() {
     let env = Env::default();
     env.mock_all_auths();
@@ -378,6 +376,7 @@ fn test_error_overdraw_attempt() {
     client.apply_to_pool(&pool_id, &student, &String::from_str(&env, "app"));
     client.set_application_status(&school, &pool_id, &student, &ApplicationStatus::Approved);
     let token = Address::generate(&env);
+    client.set_pool_token(&pool_id, &token);
     // Attempt to claim far more than donated — must panic.
     client.claim_funds(&student, &pool_id, &999_999_999i128, &token);
 }

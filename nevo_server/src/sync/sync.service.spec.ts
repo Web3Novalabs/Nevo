@@ -219,6 +219,8 @@ describe('SyncService', () => {
         contractPoolId: '42',
         creatorWallet: CREATOR_WALLET,
         goal: '50000',
+        title: 'My Pool',
+        description: 'Description',
       });
     });
 
@@ -338,7 +340,7 @@ describe('SyncService', () => {
   });
 
   describe('processPoolCreatedEvent', () => {
-    it('extracts contractPoolId, creatorWallet, and goal and calls upsertFromChain', async () => {
+    it('extracts the pool fields, title and description and calls upsertFromChain', async () => {
       const event: HorizonContractEvent = {
         topic: ['pool_crtd', 'pool-42'],
         value: ['GABC123', '50000', 'My Pool', 'A great pool'],
@@ -350,13 +352,15 @@ describe('SyncService', () => {
         contractPoolId: 'pool-42',
         creatorWallet: 'GABC123',
         goal: '50000',
+        title: 'My Pool',
+        description: 'A great pool',
       });
     });
 
     it('reads contractPoolId from topic[1], creatorWallet from value[0], and goal from value[1]', async () => {
       const event: HorizonContractEvent = {
         topic: ['pool_crtd', 'pool-xyz'],
-        value: ['GCREATOR', '12345', 'ignored-name'],
+        value: ['GCREATOR', '12345'],
       };
 
       await service.processPoolCreatedEvent(event);

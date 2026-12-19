@@ -43,6 +43,7 @@ fn setup(env: &Env, fee: i128, creator_balance: i128) -> (Address, Address, Addr
     let client = ContractClient::new(env, &contract_id);
     client.set_admin(&admin);
     client.set_creation_fee(&admin, &fee);
+    client.set_crowdfunding_token(&admin, &fee_token);
 
     (contract_id, admin, creator, fee_token)
 }

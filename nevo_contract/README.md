@@ -133,6 +133,56 @@ pub struct Milestone {
 }
 ```
 
+### Storage Key Namespacing
+
+The contract uses a hierarchical key system to organize persistent storage:
+
+| Key Prefix | Purpose | Example |
+|-----------|---------|---------|
+| `pool_count` | Total number of pools created | Counter for generating pool IDs |
+| `p` | Legacy pool data (replaced by direct ID indexing) | Compatibility layer |
+| `metadata` | Pool title and description | `("metadata", pool_id)` |
+| `pool_school` | School linked to a pool | `("pool_school", pool_id)` |
+| `a_count_*` | Application count for a pool | `("a_count_", pool_id)` |
+| `a_*` | Individual applications | `("a_", pool_id, app_id)` |
+| `ap_*` | Application tracking by student | `("ap_", pool_id, student)` |
+| `claimed_amount` | Claimed funds tracking | `("claimed_amount", pool_id, student)` |
+| `milestones` | Student milestones | `("milestones", pool_id, student)` |
+| `pool_deadline` | Refund deadline (ledger sequence) | `("pool_deadline", pool_id)` |
+| `school_reg` | Registered school mapping | `("school_reg", school_address)` |
+| `admin` | Platform admin address | "admin" |
+| `unclaimed_fees` | Accumulated protocol fees, per token | `("unclaimed_fees", token)` |
+| `pool_approved` | Sum of approved amounts in a pool | `("pool_approved", pool_id)` |
+| `creation_fee` | Pool creation fee | "creation_fee" |
+
+### Storage Tiers and TTL Strategy
+
+Soroban persistent storage entries expire after their time-to-live (TTL) elapses
+and must be restored before they can be read again. To keep long-running pools
+usable without manual restore operations, the contract splits state between
+**instance** and **persistent** storage and actively extends TTLs.
+
+#### Instance storage (contract-wide config)
+
+Global configuration is stored in instance storage, which shares a single TTL
+with the contract instance:
+
+- `admin` — platform administrator address
+- `creation_fee` — pool creation fee
+- `crowdfunding_token` — token used for crowdfunding donations
+- `pool_count` — total number of pools created (pool ID counter)
+
+The instance TTL is extended on every write to these values, so the contract
+instance stays alive as long as it is being used.
+
+#### Persistent storage (per-entity data)
+
+Entity data lives in persistent storage and has its own TTL per key:
+
+- Pools (`pool`, `metadata`, `pool_school`, `pool_deadline`, ...)
+- Contributions and donor markers (`contribution`, `(pool_id, "donor", donor)`)
+- Applications (`a_*`, `ap_*`, `app_status`, `milestones`, `claimed_amount`)
+- School registrations (`school_reg`) and accumulated fees (`unclaimed_fees`)
 ### Storage Key Namespacing and Tiers
 
 Every key the contract writes, with the storage tier it lives in. **Instance**
@@ -290,6 +340,12 @@ Sets the explicit refund deadline for a pool.
 - **Constraints**: `deadline >= application_deadline` (ledger sequences); contradictory deadlines are rejected
 - **Events**: Emits `ddln_set` event
 
+#### `create_pool_with_fee(env, creator, title, description, goal, application_deadline, fee_token) -> u32`
+Creates a pool and charges the configured creation fee, if any.
+- **Authorization**: Requires creator to sign
+- **Constraints**: A non-zero fee must be paid in the crowdfunding token set via `set_crowdfunding_token`
+- **Errors**: `CrowdfundingTokenNotSet`, `InvalidTokenAddress`
+
 #### `get_pool(env, pool_id) -> (u32, Address, u128, u128, bool, u64)`
 Retrieves pool information as a tuple.
 - **Returns**: (pool_id, sponsor, goal, collected, is_closed, deadline)
@@ -324,8 +380,10 @@ Returns the current `PoolState` of a pool (`Active`, `Paused`, `Completed`,
 - **Returns**: The pool's `PoolState`
 - **Errors**: `PoolNotFound` if the pool does not exist
 
-##### `get_unclaimed_fees(env) -> i128`
-Returns the accumulated protocol fees that have not yet been claimed.
+##### `get_unclaimed_fees(env, token) -> i128`
+Returns the protocol fees accrued in `token` that have not yet been claimed.
+Fees are tracked per token, and `claim_protocol_fees(admin, token)` pays out
+only that token's balance.
 - **Returns**: The unclaimed fee balance as `i128` (0 when none accrued)
 
 ##### `get_emergency_withdrawal(env, pool_id) -> EmergencyWithdrawalRequest`
@@ -376,6 +434,14 @@ Allows the linked school (or the platform admin) to approve or reject an applica
 - **Errors**: `OnlyLinkedSchoolCanApprove`, `StudentHasNotApplied`, invalid-transition error
 - **Events**: Emits distinct approve, reject and revoke events with student and new status
 
+#### `set_approved_amount(env, school, pool_id, student, amount)`
+Sets how much an approved student may claim. Until it is called, the approved
+amount is zero and nothing can be claimed.
+- **Authorization**: Requires the linked school to sign
+- **Constraints**: The application must be `Approved`, `amount` must be positive and at least what the student has already claimed, and the pool's approved amounts together cannot exceed `pool.collected`. Changing the amount requires setting the milestones up again
+- **Errors**: `PoolNotFound`, `PoolIsClosed`, `InvalidPoolState`, `OnlyLinkedSchoolCanApprove`, `StudentHasNotApplied`, `ApplicationNotApproved`, `InvalidAmount`, `Insolvency`
+- **Events**: Emits `app_amt` event with student and amount
+
 #### `get_application_status(env, pool_id, student) -> ApplicationStatus`
 Returns the typed status of a student's application (`Pending`, `Approved` or `Rejected`).
 - **Errors**: `StudentHasNotApplied`
@@ -387,7 +453,7 @@ Returns the typed status of a student's application (`Pending`, `Approved` or `R
 #### `setup_application_milestones(env, pool_id, student, milestones: Vec<Milestone>)`
 Sets up payment milestones for an approved student.
 - **Authorization**: Requires the linked school (or the platform admin) to sign — the student cannot configure their own schedule
-- **Constraints**: Sum of milestone amounts must equal pool goal
+- **Constraints**: Sum of milestone amounts must equal the student's approved amount
 - **Errors**: `PoolNotFound`, `OnlyLinkedSchoolCanApprove`
 - **Events**: Emits `MILESTONES_SET` event
 
@@ -464,6 +530,7 @@ The contract emits events for all state-changing operations, enabling real-time 
 | Pool Closed | `pool_cls` | `close_pool()` |
 | Application Submitted | `app_sub` | `apply_to_pool()` |
 | Application Approved | `app_aprvd` | `approve_application()` |
+| Amount Approved | `app_amt` | `set_approved_amount()` |
 | Milestones Set | `mile_set` | `setup_application_milestones()` |
 | Funds Claimed | `fund_clmd` | `claim_funds()` |
 | Fees Claimed | `fees_clmd` | (fee claiming operations) |
@@ -577,27 +644,43 @@ Tests token transfer failure scenarios:
 
 ### Deploy to Testnet
 
-```bash
-# Set up environment
-export SOROBAN_ACCOUNT=<your-account>
-export SOROBAN_RPC_URL=https://soroban-testnet.stellar.org
+`scripts/deploy-testnet.sh` builds and optimizes the contract, deploys it to
+testnet, sets the admin, and sets the crowdfunding token to the native XLM
+Stellar Asset Contract (SAC).
 
-# Deploy contract
-soroban contract deploy \
-  --wasm nevo_contract/target/wasm32-unknown-unknown/release/nevo_contract.wasm \
-  --source-account $SOROBAN_ACCOUNT
-```
+Prerequisites:
 
-### Initialize Contract
-
-After deployment, initialize the admin:
+- Rust with the `wasm32v1-none` target (`rustup target add wasm32v1-none`)
+- [Stellar CLI](https://developers.stellar.org/docs/tools/cli/install-cli)
 
 ```bash
-soroban contract invoke \
-  --id <contract-id> \
-  --source-account $SOROBAN_ACCOUNT \
-  -- set_admin --admin <admin-address>
+cd nevo_contract
+./scripts/deploy-testnet.sh
 ```
+
+The script signs with the Stellar CLI identity `nevo-testnet-deployer`, which
+becomes the contract admin. If that identity does not exist, the script creates
+it and funds it with Friendbot. To use another funded identity, pass its name:
+
+```bash
+./scripts/deploy-testnet.sh my-identity
+```
+
+Progress goes to stderr and the resulting env lines to stdout:
+
+```bash
+# nevo_server/.env
+CONTRACT_ID=C...
+TOKEN_ADDRESS=C...
+
+# nevo_frontend/.env.local
+NEXT_PUBLIC_CONTRACT_ID=C...
+```
+
+Copy them into the two files and restart both apps. Every run deploys a new
+contract with empty state. If a step fails after the deploy, the script has
+already printed the new contract ID, so you can finish with
+`stellar contract invoke`.
 
 ---
 
@@ -640,7 +723,12 @@ soroban contract invoke \
    approve_application(env, pool_id, school, student, true);
    ```
 
-3. **Set Up Milestones** (Linked School or Admin)
+3. **School Sets the Approved Amount** (within what the pool has collected)
+   ```rust
+   set_approved_amount(env, school, pool_id, student, 100_000_000);
+   ```
+
+4. **Set Up Milestones** (Linked School or Admin)
    ```rust
    let milestones = Vec::from_array(&env, [
        Milestone { amount: 25_000_000 },
@@ -651,7 +739,12 @@ soroban contract invoke \
    setup_application_milestones(env, pool_id, student, milestones);
    ```
 
-4. **Claim Funds** (Student, in installments)
+5. **Release Milestones** (Linked School)
+   ```rust
+   release_milestone(env, pool_id, school, student, 0);
+   ```
+
+6. **Claim Funds** (Student, in installments)
    ```rust
    claim_funds(env, student, pool_id, 25_000_000, token_address);
    ```

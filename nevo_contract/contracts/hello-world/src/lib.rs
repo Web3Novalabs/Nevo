@@ -60,8 +60,11 @@ const GRACE_PERIOD_SECS: u64 = 86400; // 24 hours
 // Application and claim tracking constants
 const CLAIMED_AMOUNT_PREFIX: &str = "claimed_amount";
 const POOL_CLAIMED_PREFIX: &str = "pool_claimed";
+// Issue #1648: running sum of approved amounts per pool
+const POOL_APPROVED_PREFIX: &str = "pool_approved";
 
-// Protocol fees accumulator - tracks unclaimed fees collected from operations
+// Protocol fees accumulator - tracks unclaimed fees collected from operations.
+// Issue #1649: keyed per token as `(UNCLAIMED_FEES, token)`.
 const UNCLAIMED_FEES: &str = "unclaimed_fees";
 
 // Creation fee key - stores the fee charged when creating a new pool
@@ -124,6 +127,8 @@ const SCHOOL_REGISTERED: Symbol = symbol_short!("schl_reg");
 const APP_APPROVED: Symbol = symbol_short!("app_aprvd");
 const APP_REJECTED: Symbol = symbol_short!("app_rjctd");
 const APP_REVOKED: Symbol = symbol_short!("app_rvk");
+// Issue #1648: approved amount assigned to a student
+const AMOUNT_APPROVED: Symbol = symbol_short!("app_amt");
 const MILESTONES_SET: Symbol = symbol_short!("mile_set");
 const FUNDS_CLAIMED: Symbol = symbol_short!("fund_clmd");
 const FEES_CLAIMED: Symbol = symbol_short!("fees_clmd");
@@ -238,7 +243,8 @@ pub enum ContractError {
     /// Arithmetic overflow while summing locked funds in
     /// `withdraw_unallocated_funds`.
     LockedFundsOverflow = 36,
-    /// A pool's locked (approved + pending) funds exceed its collected total.
+    /// A pool's locked (approved + pending) funds exceed its collected total,
+    /// or an approval would make them do so.
     Insolvency = 37,
     /// `withdraw_unallocated_funds` called when no unallocated surplus remains.
     NoSurplusToWithdraw = 38,
@@ -594,6 +600,37 @@ fn require_pool_exists(env: &Env, pool_id: u32) {
     }
 }
 
+/// Sum of the approved amounts of a pool's `Approved` applications.
+fn pool_approved(env: &Env, pool_id: u32) -> i128 {
+    let key = (Symbol::new(env, POOL_APPROVED_PREFIX), pool_id);
+    let total = env.storage().persistent().get(&key).unwrap_or(0);
+    extend_persistent_ttl(env, &key);
+    total
+}
+
+fn set_pool_approved(env: &Env, pool_id: u32, total: i128) {
+    let key = (Symbol::new(env, POOL_APPROVED_PREFIX), pool_id);
+    env.storage().persistent().set(&key, &total);
+    extend_persistent_ttl(env, &key);
+}
+
+/// Storage key of the unclaimed protocol fees denominated in `token`.
+fn unclaimed_fees_key(env: &Env, token: &Address) -> (Symbol, Address) {
+    (Symbol::new(env, UNCLAIMED_FEES), token.clone())
+}
+
+/// Add `fee` to the unclaimed protocol fees denominated in `token`.
+fn accrue_protocol_fee(env: &Env, token: &Address, fee: i128) {
+    let key = unclaimed_fees_key(env, token);
+    let total = env
+        .storage()
+        .persistent()
+        .get::<_, i128>(&key)
+        .unwrap_or(0)
+        .checked_add(fee)
+        .unwrap_or_else(|| env.panic_with_error(ContractError::AmountOverflow));
+    env.storage().persistent().set(&key, &total);
+    extend_persistent_ttl(env, &key);
 /// Whether the admin has paused the whole contract.
 fn contract_paused(env: &Env) -> bool {
     env.storage()
@@ -1232,6 +1269,12 @@ impl Contract {
     /// # Returns
     /// The accumulated fee amount in the token's smallest unit, or `0` if no
     /// fees have accrued yet.
+    pub fn get_unclaimed_fees(env: Env, token: Address) -> i128 {
+        let unclaimed_fees_key = unclaimed_fees_key(&env, &token);
+        env.storage()
+            .persistent()
+            .get::<_, i128>(&unclaimed_fees_key)
+            .unwrap_or(0)
     pub fn get_unclaimed_fees(env: Env) -> i128 {
         let unclaimed_fees_key = Symbol::new(&env, UNCLAIMED_FEES);
         get_instance_or_legacy::<_, i128>(&env, &unclaimed_fees_key).unwrap_or(0)
@@ -1709,6 +1752,94 @@ impl Contract {
         }
     }
 
+    /// Set the amount an approved student may claim from a pool.
+    ///
+    /// Issue #1648: this is the only source of `Application.approved_amount`.
+    /// Until it is called, an approved student can claim nothing. Calling it
+    /// again replaces the amount; milestones must then be set up again, as they
+    /// have to sum to the approved amount.
+    ///
+    /// Approved amounts are capped by `pool.collected`, so approvals can never
+    /// promise more than the pool has raised.
+    ///
+    /// # Panics
+    /// - `ContractError::PoolNotFound` if pool_id is invalid
+    /// - `ContractError::PoolIsClosed` if the pool has been closed
+    /// - `ContractError::InvalidPoolState` if the pool is in Cancelled state
+    /// - `ContractError::OnlyLinkedSchoolCanApprove` if `school` is not the
+    ///   school linked to the pool
+    /// - `ContractError::StudentHasNotApplied` if the student never applied
+    /// - `ContractError::ApplicationNotApproved` if the application is not
+    ///   `Approved`
+    /// - `ContractError::InvalidAmount` if `amount` is not positive, or is less
+    ///   than the student has already claimed
+    /// - `ContractError::Insolvency` if the pool's approved amounts would exceed
+    ///   `pool.collected`
+    pub fn set_approved_amount(
+        env: Env,
+        school: Address,
+        pool_id: u32,
+        student: Address,
+        amount: i128,
+    ) {
+        school.require_auth();
+
+        let pool: Pool = env
+            .storage()
+            .persistent()
+            .get::<_, Pool>(&pool_id)
+            .unwrap_or_else(|| env.panic_with_error(ContractError::PoolNotFound));
+
+        if pool.is_closed || pool.state == PoolState::Closed {
+            env.panic_with_error(ContractError::PoolIsClosed);
+        }
+
+        if pool.state == PoolState::Cancelled {
+            env.panic_with_error(ContractError::InvalidPoolState);
+        }
+
+        if Self::get_pool_school(env.clone(), pool_id) != school {
+            env.panic_with_error(ContractError::OnlyLinkedSchoolCanApprove);
+        }
+
+        let application_key = (
+            Symbol::new(&env, CLAIMED_AMOUNT_PREFIX),
+            pool_id,
+            student.clone(),
+        );
+        let mut application: Application = env
+            .storage()
+            .persistent()
+            .get::<_, Application>(&application_key)
+            .unwrap_or_else(|| env.panic_with_error(ContractError::StudentHasNotApplied));
+
+        if application.status != ApplicationStatus::Approved {
+            env.panic_with_error(ContractError::ApplicationNotApproved);
+        }
+
+        if amount <= 0 || amount < application.amount_claimed {
+            env.panic_with_error(ContractError::InvalidAmount);
+        }
+
+        let total_approved = pool_approved(&env, pool_id)
+            .checked_sub(application.approved_amount)
+            .and_then(|others| others.checked_add(amount))
+            .unwrap_or_else(|| env.panic_with_error(ContractError::AmountOverflow));
+        if total_approved > pool.collected {
+            env.panic_with_error(ContractError::Insolvency);
+        }
+
+        application.approved_amount = amount;
+        env.storage()
+            .persistent()
+            .set(&application_key, &application);
+        extend_persistent_ttl(&env, &application_key);
+        set_pool_approved(&env, pool_id, total_approved);
+
+        env.events()
+            .publish((AMOUNT_APPROVED, pool_id), (student, amount));
+    }
+
     /// Revoke a previously approved application.
     ///
     /// Only the linked school (or admin) may revoke. Revocation is only
@@ -2066,6 +2197,15 @@ impl Contract {
             env.panic_with_error(err);
         }
 
+        // Issue #1648: a revoked approval returns its amount to the pool.
+        if status == ApplicationStatus::Revoked && application.approved_amount != 0 {
+            let total_approved = pool_approved(&env, pool_id)
+                .checked_sub(application.approved_amount)
+                .unwrap_or_else(|| env.panic_with_error(ContractError::AmountOverflow));
+            set_pool_approved(&env, pool_id, total_approved);
+            application.approved_amount = 0;
+        }
+
         application.status = status;
         put_persistent(&env, &application_key, &application);
         extend_persistent_ttl(env, &application_key);
@@ -2257,6 +2397,11 @@ impl Contract {
     /// - `ContractError::ApplicationNotApproved` if status != "Approved"
     /// - `ContractError::PoolIsClosed` if the pool is closed
     /// - `ContractError::InvalidPoolState` if the pool is cancelled or disbursed
+    /// - `ContractError::OverdrawAttempt` if the claim exceeds the student's
+    ///   approved amount (zero until `set_approved_amount` is called) or the
+    ///   pool's unclaimed funds
+    /// - `ContractError::MilestonesNotReleased` if the claim exceeds the amount
+    ///   released for the student
     /// - `ContractError::OverdrawAttempt` if the claim would take the total
     ///   claimed by all of the pool's students, fees included, above
     ///   `pool.collected`
@@ -2302,9 +2447,7 @@ impl Contract {
             env.panic_with_error(ContractError::TokenTransferFailed);
         }
 
-        let collected = pool.collected;
-
-        // Load or initialise the Application record for this student
+        // An approved status implies the Application record exists
         let app_key = (
             Symbol::new(&env, CLAIMED_AMOUNT_PREFIX),
             pool_id,
@@ -2314,23 +2457,14 @@ impl Contract {
             .storage()
             .persistent()
             .get::<_, Application>(&app_key)
-            .unwrap_or(Application {
-                pool_id,
-                student: student.clone(),
-                application_data: String::from_str(&env, ""),
-                status: ApplicationStatus::Approved,
-                approved_amount: collected,
-                amount_claimed: 0,
-            });
+            .unwrap_or_else(|| env.panic_with_error(ContractError::ApplicationStatusNotFound));
 
-        if application.approved_amount == 0 {
-            application.approved_amount = collected;
-        }
-
+        // Issue #1648: a student can claim at most their approved amount. Zero
+        // means no amount was approved, so nothing can be claimed.
         let student_total = application
             .amount_claimed
             .checked_add(claim_amount)
-            .filter(|total| *total <= collected)
+            .filter(|total| *total <= application.approved_amount)
             .unwrap_or_else(|| env.panic_with_error(ContractError::OverdrawAttempt));
 
         // Issue #1661: claims are additionally gated by the total amount the
@@ -2350,6 +2484,7 @@ impl Contract {
 
         let fee = claim_amount / 100;
         let net_transfer = claim_amount - fee;
+        let storage = env.storage().persistent();
         let unclaimed_fees_key = Symbol::new(&env, UNCLAIMED_FEES);
         let unclaimed_fees = storage
             .get::<_, i128>(&unclaimed_fees_key)
@@ -2364,6 +2499,7 @@ impl Contract {
         let pool_claimed_key = (Symbol::new(&env, POOL_CLAIMED_PREFIX), pool_id);
         storage.set(&pool_claimed_key, &pool_total);
         extend_persistent_ttl(&env, &pool_claimed_key);
+        accrue_protocol_fee(&env, &token_address, fee);
         storage.set(&unclaimed_fees_key, &unclaimed_fees);
         extend_persistent_ttl(&env, &unclaimed_fees_key);
         put_persistent(&env, &pool_claimed_key, &pool_total);
@@ -2387,15 +2523,17 @@ impl Contract {
     ///
     /// Allows Protocol Admins to retrieve all accumulated fees from operations.
     /// This function separates fee tracking cleanly from active token allocations.
+    /// Issue #1649: fees are tracked per token, so only the fees accrued in
+    /// `token_address` are paid out; other tokens' fees are left untouched.
     ///
     /// # Arguments
     /// * `env`           - The contract environment
     /// * `admin`         - The admin address claiming fees (must authorize)
-    /// * `token_address` - The token to transfer fees as
+    /// * `token_address` - The token whose accrued fees are claimed
     ///
     /// # Panics
     /// - `ContractError::UnauthorizedAdmin` if the caller is not the stored admin address
-    /// - `ContractError::NoUnclaimedFees` if there are no accumulated fees to claim
+    /// - `ContractError::NoUnclaimedFees` if no fees have accrued in `token_address`
     pub fn claim_protocol_fees(env: Env, admin: Address, token_address: Address) -> i128 {
         require_not_paused(&env);
         admin.require_auth();
@@ -2411,6 +2549,13 @@ impl Contract {
             env.panic_with_error(ContractError::UnauthorizedAdmin);
         }
 
+        // Get unclaimed fees accrued in this token
+        let unclaimed_fees_key = unclaimed_fees_key(&env, &token_address);
+        let fees: i128 = env
+            .storage()
+            .persistent()
+            .get::<_, i128>(&unclaimed_fees_key)
+            .unwrap_or(0);
         // Get accumulated unclaimed fees
         let unclaimed_fees_key = Symbol::new(&env, UNCLAIMED_FEES);
         let fees: i128 = get_instance_or_legacy::<_, i128>(&env, &unclaimed_fees_key).unwrap_or(0);
@@ -3023,6 +3168,15 @@ impl Contract {
     /// If creation fee > 0, fee is transferred from `creator` to the contract and
     /// a `fee_paid` event is emitted.
     /// If creation fee == 0, creation proceeds without token transfer or balance checks.
+    ///
+    /// Issue #1649: a non-zero fee must be paid in the configured crowdfunding
+    /// token, so it cannot be paid in a worthless self-issued one.
+    ///
+    /// # Panics
+    /// - `ContractError::CrowdfundingTokenNotSet` if a fee is due but no
+    ///   crowdfunding token is configured
+    /// - `ContractError::InvalidTokenAddress` if a fee is due and `fee_token` is
+    ///   not the crowdfunding token
     pub fn create_pool_with_fee(
         env: Env,
         creator: Address,
@@ -3037,9 +3191,19 @@ impl Contract {
 
         let fee = Self::get_creation_fee(env.clone());
         if fee > 0 {
+            let crowdfunding_token: Address = env
+                .storage()
+                .persistent()
+                .get(&Symbol::new(&env, CROWDFUNDING_TOKEN_KEY))
+                .unwrap_or_else(|| env.panic_with_error(ContractError::CrowdfundingTokenNotSet));
+            if fee_token != crowdfunding_token {
+                env.panic_with_error(ContractError::InvalidTokenAddress);
+            }
+
             let token_client = token::Client::new(&env, &fee_token);
             token_client.transfer(&creator, &env.current_contract_address(), &fee);
 
+            accrue_protocol_fee(&env, &fee_token, fee);
             // Accumulate unclaimed fees
             let unclaimed_key = Symbol::new(&env, UNCLAIMED_FEES);
             let current_unclaimed: i128 =
@@ -3422,6 +3586,8 @@ mod test_issue_1330_get_donor_count;
 mod test_issue_1332_claim_protocol_fees;
 mod test_issue_1333_creation_fee_config;
 mod test_issue_1334_get_pool_metadata;
+mod test_issue_1648_approved_amounts;
+mod test_issue_1649_per_token_fees;
 mod test_issue_1650_token_resolution;
 mod test_issue_1652_application_deadline;
 #[cfg(test)]
