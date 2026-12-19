@@ -61,6 +61,10 @@ dist/
 !docs/issue-1829-application-lifecycle-indexing.md
 !docs/issue-1830-pool-transparency-feed.md
 !docs/issue-1831-reconciliation-extension.md
+!docs/issue-1833-indexer-health-metrics.md
+!docs/issue-1834-e2e-indexer-tests.md
+!docs/issue-1835-httponly-cookie-auth.md
+!docs/issue-1836-sse-live-pool-updates.md
 !.github/ISSUE_TEMPLATE/bug_report.md
 !.github/ISSUE_TEMPLATE/feature_request.md
 !.github/PULL_REQUEST_TEMPLATE.md
