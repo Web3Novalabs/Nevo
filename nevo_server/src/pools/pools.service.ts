@@ -280,6 +280,46 @@ export class PoolsService {
     return this.poolRepo.save(pool);
   }
 
+  /**
+   * Sets the pool's raised total to an absolute value derived from the
+   * on-chain running total published in a contribution event.
+   * @param contractPoolId The pool's on-chain id.
+   * @param total The new absolute raised total (as a numeric string).
+   * @returns The updated pool, or `null` if the pool is unknown.
+   */
+  async setRaised(
+    contractPoolId: string,
+    total: string,
+  ): Promise<Pool | null> {
+    const pool = await this.poolRepo.findOne({ where: { contractPoolId } });
+    if (!pool) return null;
+    pool.raised = total;
+    return this.poolRepo.save(pool);
+  }
+
+  /**
+   * Decrements the pool's raised total by the given refunded amount.
+   * Uses saturating subtraction so the total never goes below zero.
+   * @param contractPoolId The pool's on-chain id.
+   * @param amount The refunded amount (as a numeric string).
+   * @returns The updated pool, or `null` if the pool is unknown.
+   */
+  async decrementRaised(
+    contractPoolId: string,
+    amount: string,
+  ): Promise<Pool | null> {
+    const pool = await this.poolRepo.findOne({ where: { contractPoolId } });
+    if (!pool) return null;
+
+    const currentRaised = BigInt(pool.raised || '0');
+    const refundAmount = BigInt(amount);
+    const newRaised =
+      currentRaised > refundAmount ? currentRaised - refundAmount : 0n;
+    pool.raised = newRaised.toString();
+
+    return this.poolRepo.save(pool);
+  }
+
   async buildWithdrawTx(
     pool: Pool,
   ): Promise<{ unsignedXdr: string; poolId: string }> {

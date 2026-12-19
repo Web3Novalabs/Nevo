@@ -38,7 +38,7 @@ fn test_get_all_campaigns_single() {
         &creator,
         &String::from_str(&env, "Single Campaign"),
         &String::from_str(&env, "Only one campaign"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &200_000u64,
     );
 
@@ -59,21 +59,21 @@ fn test_get_all_campaigns_multiple() {
         &creator,
         &String::from_str(&env, "Campaign One"),
         &String::from_str(&env, "First campaign"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &200_000u64,
     );
     let id2 = client.create_pool(
         &creator,
         &String::from_str(&env, "Campaign Two"),
         &String::from_str(&env, "Second campaign"),
-        &2_000_000_000u128,
+        &2_000_000_000i128,
         &200_000u64,
     );
     let id3 = client.create_pool(
         &creator,
         &String::from_str(&env, "Campaign Three"),
         &String::from_str(&env, "Third campaign"),
-        &3_000_000_000u128,
+        &3_000_000_000i128,
         &200_000u64,
     );
 
@@ -96,21 +96,21 @@ fn test_get_all_campaigns_order_preserved() {
         &creator,
         &String::from_str(&env, "Order One"),
         &String::from_str(&env, "First in order"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &200_000u64,
     );
     let id2 = client.create_pool(
         &creator,
         &String::from_str(&env, "Order Two"),
         &String::from_str(&env, "Second in order"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &200_000u64,
     );
     let id3 = client.create_pool(
         &creator,
         &String::from_str(&env, "Order Three"),
         &String::from_str(&env, "Third in order"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &200_000u64,
     );
 
@@ -136,7 +136,7 @@ fn test_get_all_campaigns_updates_with_new_campaigns() {
         &creator,
         &String::from_str(&env, "Update One"),
         &String::from_str(&env, "First added"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &200_000u64,
     );
     let campaigns = client.get_all_campaigns();
@@ -147,7 +147,7 @@ fn test_get_all_campaigns_updates_with_new_campaigns() {
         &creator,
         &String::from_str(&env, "Update Two"),
         &String::from_str(&env, "Second added"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &200_000u64,
     );
     let campaigns = client.get_all_campaigns();
@@ -179,14 +179,14 @@ fn test_campaign_create_with_fee() {
         &creator,
         &String::from_str(&env, "Campaign with Fee"),
         &String::from_str(&env, "Testing fee integration"),
-        &10_000_000_000u128,
+        &10_000_000_000i128,
         &200_000u64,
         &fee_token,
     );
 
     assert_eq!(pool_id, 1);
     let pool = client.get_pool(&pool_id);
-    assert_eq!(pool.2, 10_000_000_000u128);
+    assert_eq!(pool.2, 10_000_000_000i128);
     assert_eq!(
         soroban_sdk::token::Client::new(&env, &fee_token).balance(&contract_id),
         500_000i128
@@ -205,7 +205,7 @@ fn test_campaign_multiple_donations() {
         &creator,
         &String::from_str(&env, "Community Fundraiser"),
         &String::from_str(&env, "Multiple donors"),
-        &1_000_000_000_000u128,
+        &1_000_000_000_000i128,
         &200_000u64,
     );
 
@@ -213,14 +213,14 @@ fn test_campaign_multiple_donations() {
     let donor2 = Address::generate(&env);
     let donor3 = Address::generate(&env);
 
-    client.donate(&pool_id, &donor1, &100_000_000u128);
-    assert_eq!(client.get_total_raised(&pool_id), 100_000_000u128);
+    client.donate(&pool_id, &donor1, &100_000_000i128);
+    assert_eq!(client.get_total_raised(&pool_id), 100_000_000i128);
 
-    client.donate(&pool_id, &donor2, &200_000_000u128);
-    assert_eq!(client.get_total_raised(&pool_id), 300_000_000u128);
+    client.donate(&pool_id, &donor2, &200_000_000i128);
+    assert_eq!(client.get_total_raised(&pool_id), 300_000_000i128);
 
-    client.donate(&pool_id, &donor3, &50_000_000u128);
-    assert_eq!(client.get_total_raised(&pool_id), 350_000_000u128);
+    client.donate(&pool_id, &donor3, &50_000_000i128);
+    assert_eq!(client.get_total_raised(&pool_id), 350_000_000i128);
 }
 
 /// Test 3: Campaign reaches its funding goal
@@ -231,7 +231,7 @@ fn test_campaign_reaches_goal() {
     let client = ContractClient::new(&env, &contract_id);
 
     let creator = Address::generate(&env);
-    let goal = 500_000_000u128;
+    let goal = 500_000_000i128;
     let pool_id = client.create_pool(
         &creator,
         &String::from_str(&env, "Goal Reached Campaign"),
@@ -241,11 +241,11 @@ fn test_campaign_reaches_goal() {
     );
 
     let donor1 = Address::generate(&env);
-    client.donate(&pool_id, &donor1, &300_000_000u128);
-    assert_eq!(client.get_total_raised(&pool_id), 300_000_000u128);
+    client.donate(&pool_id, &donor1, &300_000_000i128);
+    assert_eq!(client.get_total_raised(&pool_id), 300_000_000i128);
 
     let donor2 = Address::generate(&env);
-    client.donate(&pool_id, &donor2, &200_000_000u128);
+    client.donate(&pool_id, &donor2, &200_000_000i128);
     assert_eq!(client.get_total_raised(&pool_id), goal);
 
     let pool = client.get_pool(&pool_id);
@@ -263,7 +263,7 @@ fn test_campaign_rejects_donations_after_goal() {
 
     let creator = Address::generate(&env);
     let donor = Address::generate(&env);
-    let goal = 500_000_000u128;
+    let goal = 500_000_000i128;
     let pool_id = client.create_pool(
         &creator,
         &String::from_str(&env, "Completed Campaign"),
@@ -279,7 +279,7 @@ fn test_campaign_rejects_donations_after_goal() {
     assert!(!pool.4);
     assert!(
         client
-            .try_donate(&pool_id, &Address::generate(&env), &1u128)
+            .try_donate(&pool_id, &Address::generate(&env), &1i128)
             .is_err()
     );
 }
@@ -298,15 +298,15 @@ fn test_campaign_donations_fail_after_close() {
         &creator,
         &String::from_str(&env, "Closed Campaign"),
         &String::from_str(&env, "Will be closed"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &200_000u64,
     );
 
-    client.donate(&pool_id, &Address::generate(&env), &500_000_000u128);
+    client.donate(&pool_id, &Address::generate(&env), &500_000_000i128);
     client.set_pool_state(&pool_id, &PoolState::Disbursed);
     client.close_pool(&pool_id);
 
-    client.donate(&pool_id, &Address::generate(&env), &100_000_000u128);
+    client.donate(&pool_id, &Address::generate(&env), &100_000_000i128);
 }
 
 /// Test 5: All balances and metrics correct throughout lifecycle
@@ -317,7 +317,7 @@ fn test_campaign_balances_correct_throughout() {
     let client = ContractClient::new(&env, &contract_id);
 
     let creator = Address::generate(&env);
-    let goal = 1_000_000_000u128;
+    let goal = 1_000_000_000i128;
     let pool_id = client.create_pool(
         &creator,
         &String::from_str(&env, "Lifecycle Campaign"),
@@ -328,25 +328,25 @@ fn test_campaign_balances_correct_throughout() {
 
     // Initial state
     let pool = client.get_pool(&pool_id);
-    assert_eq!(pool.3, 0u128);
+    assert_eq!(pool.3, 0i128);
     assert_eq!(pool.4, false);
 
     // First donation
     let donor1 = Address::generate(&env);
-    client.donate(&pool_id, &donor1, &400_000_000u128);
-    assert_eq!(client.get_total_raised(&pool_id), 400_000_000u128);
-    assert_eq!(client.get_contribution(&pool_id, &donor1), 400_000_000u128);
+    client.donate(&pool_id, &donor1, &400_000_000i128);
+    assert_eq!(client.get_total_raised(&pool_id), 400_000_000i128);
+    assert_eq!(client.get_contribution(&pool_id, &donor1), 400_000_000i128);
 
     // Second donation
     let donor2 = Address::generate(&env);
-    client.donate(&pool_id, &donor2, &300_000_000u128);
-    assert_eq!(client.get_total_raised(&pool_id), 700_000_000u128);
-    assert_eq!(client.get_contribution(&pool_id, &donor2), 300_000_000u128);
+    client.donate(&pool_id, &donor2, &300_000_000i128);
+    assert_eq!(client.get_total_raised(&pool_id), 700_000_000i128);
+    assert_eq!(client.get_contribution(&pool_id, &donor2), 300_000_000i128);
 
     // Third donation from first donor
-    client.donate(&pool_id, &donor1, &300_000_000u128);
+    client.donate(&pool_id, &donor1, &300_000_000i128);
     assert_eq!(client.get_total_raised(&pool_id), goal);
-    assert_eq!(client.get_contribution(&pool_id, &donor1), 700_000_000u128);
+    assert_eq!(client.get_contribution(&pool_id, &donor1), 700_000_000i128);
 
     // Goal reached - verify metrics
     let pool = client.get_pool(&pool_id);
@@ -368,14 +368,14 @@ fn test_campaign_donations_fail_when_paused() {
         &creator,
         &String::from_str(&env, "Paused Campaign"),
         &String::from_str(&env, "Will be paused"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &200_000u64,
     );
 
-    client.donate(&pool_id, &Address::generate(&env), &100_000_000u128);
+    client.donate(&pool_id, &Address::generate(&env), &100_000_000i128);
     client.set_pool_state(&pool_id, &PoolState::Paused);
 
-    client.donate(&pool_id, &Address::generate(&env), &100_000_000u128);
+    client.donate(&pool_id, &Address::generate(&env), &100_000_000i128);
 }
 
 /// Test 7: Donations to a Cancelled campaign fail
@@ -391,14 +391,14 @@ fn test_campaign_donations_fail_when_cancelled() {
         &creator,
         &String::from_str(&env, "Cancelled Campaign"),
         &String::from_str(&env, "Will be cancelled"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &200_000u64,
     );
 
-    client.donate(&pool_id, &Address::generate(&env), &100_000_000u128);
+    client.donate(&pool_id, &Address::generate(&env), &100_000_000i128);
     client.set_pool_state(&pool_id, &PoolState::Cancelled);
 
-    client.donate(&pool_id, &Address::generate(&env), &100_000_000u128);
+    client.donate(&pool_id, &Address::generate(&env), &100_000_000i128);
 }
 
 /// Test 8: Token-based donations throughout lifecycle
@@ -410,7 +410,7 @@ fn test_campaign_token_donations_lifecycle() {
     let client = ContractClient::new(&env, &contract_id);
 
     let creator = Address::generate(&env);
-    let goal = 500_000_000u128;
+    let goal = 500_000_000i128;
     let pool_id = client.create_pool(
         &creator,
         &String::from_str(&env, "Token Campaign"),
@@ -428,7 +428,7 @@ fn test_campaign_token_donations_lifecycle() {
     sac.mint(&donor2, &500_000_000i128);
 
     client.donate_with_token(&pool_id, &donor1, &token, &200_000_000i128);
-    assert_eq!(client.get_total_raised(&pool_id), 200_000_000u128);
+    assert_eq!(client.get_total_raised(&pool_id), 200_000_000i128);
 
     client.donate_with_token(&pool_id, &donor2, &token, &300_000_000i128);
     assert_eq!(client.get_total_raised(&pool_id), goal);

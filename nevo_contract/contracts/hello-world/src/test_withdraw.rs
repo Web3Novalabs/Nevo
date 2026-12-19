@@ -66,16 +66,16 @@ fn test_withdraw_unallocated_funds_with_no_applications_withdraws_entire_surplus
         &sponsor,
         &String::from_str(&env, "No Applications"),
         &String::from_str(&env, "All funds should be withdrawable"),
-        &100_000_000u128,
+        &100_000_000i128,
         &200_000u64,
     );
-    client.donate(&pool_id, &sponsor, &100_000_000u128);
+    client.donate(&pool_id, &sponsor, &100_000_000i128);
 
     let token_address = create_token(&env, 100_000_000i128, &contract_id);
     client.withdraw_unallocated_funds(&pool_id, &token_address);
 
     let pool_after = client.get_pool(&pool_id);
-    assert_eq!(pool_after.3, 0u128);
+    assert_eq!(pool_after.3, 0i128);
 }
 
 #[test]
@@ -90,10 +90,10 @@ fn test_withdraw_unallocated_funds_excludes_locked_approved_application_funds() 
         &sponsor,
         &String::from_str(&env, "Locked Funds"),
         &String::from_str(&env, "Approved funds stay reserved"),
-        &100_000_000u128,
+        &100_000_000i128,
         &200_000u64,
     );
-    client.donate(&pool_id, &sponsor, &100_000_000u128);
+    client.donate(&pool_id, &sponsor, &100_000_000i128);
 
     let student = Address::generate(&env);
     seed_application(
@@ -112,7 +112,7 @@ fn test_withdraw_unallocated_funds_excludes_locked_approved_application_funds() 
 
     let pool_after = client.get_pool(&pool_id);
     assert_eq!(
-        pool_after.3, 60_000_000u128,
+        pool_after.3, 60_000_000i128,
         "Only the 40M surplus should be withdrawn"
     );
 }
@@ -130,10 +130,10 @@ fn test_withdraw_unallocated_funds_panics_when_locked_funds_exceed_collected() {
         &sponsor,
         &String::from_str(&env, "Insolvent Pool"),
         &String::from_str(&env, "Locked funds exceed total collected"),
-        &100_000_000u128,
+        &100_000_000i128,
         &200_000u64,
     );
-    client.donate(&pool_id, &sponsor, &50_000_000u128);
+    client.donate(&pool_id, &sponsor, &50_000_000i128);
 
     let student = Address::generate(&env);
     seed_application(

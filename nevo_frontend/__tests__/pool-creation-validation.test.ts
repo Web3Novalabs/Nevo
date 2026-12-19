@@ -1,6 +1,9 @@
 import {
   validateFormData,
   validateImageFile,
+  validateApplicationData,
+  utf8ByteLength,
+  POOL_LIMITS,
   MAX_IMAGE_SIZE_BYTES,
   SUPPORTED_IMAGE_TYPES,
 } from '@/lib/pool-creation-validation';
@@ -351,5 +354,75 @@ describe('validateFormData', () => {
         'image/webp',
       ]);
     });
+  });
+});
+
+// ── Contract input limits (issue #1814) ─────────────────────────────
+
+describe('contract input limits', () => {
+  it('mirrors the contract constants', () => {
+    expect(POOL_LIMITS.TITLE_MAX_BYTES).toBe(256);
+    expect(POOL_LIMITS.DESCRIPTION_MAX_BYTES).toBe(500);
+    expect(POOL_LIMITS.APPLICATION_DATA_MAX_BYTES).toBe(1024);
+  });
+
+  it('counts UTF-8 bytes, not characters', () => {
+    expect(utf8ByteLength('abc')).toBe(3);
+    expect(utf8ByteLength('é')).toBe(2);
+    expect(utf8ByteLength('€')).toBe(3);
+  });
+
+  describe.each([
+    ['title', 'TITLE_MAX_BYTES'],
+    ['description', 'DESCRIPTION_MAX_BYTES'],
+  ] as const)('%s', (field, limitKey) => {
+    const limit = POOL_LIMITS[limitKey];
+    const errorFor = (length: number) =>
+      validateFormData({ ...validForm(), [field]: 'a'.repeat(length) })[field];
+
+    it('accepts limit - 1', () => expect(errorFor(limit - 1)).toBeUndefined());
+    it('accepts the limit', () => expect(errorFor(limit)).toBeUndefined());
+    it('rejects limit + 1', () =>
+      expect(errorFor(limit + 1)).toBe(
+        `${field === 'title' ? 'Title' : 'Description'} must be at most ${limit} bytes.`,
+      ));
+
+    it('rejects multi-byte text that is under the limit in characters', () => {
+      const text = 'é'.repeat(limit / 2 + 1); // limit + 2 bytes, limit/2 + 1 chars
+      expect(
+        validateFormData({ ...validForm(), [field]: text })[field],
+      ).toBeDefined();
+    });
+  });
+
+  describe('goal', () => {
+    const errorFor = (goalAmount: string) =>
+      validateFormData({ ...validForm(), goalAmount }).goalAmount;
+
+    it('rejects 0', () =>
+      expect(errorFor('0')).toBe('Enter a valid amount greater than 0.'));
+    it('rejects a negative goal', () =>
+      expect(errorFor('-1')).toBe('Enter a valid amount greater than 0.'));
+    it('accepts the smallest positive stroop amount', () =>
+      expect(errorFor('0.0000001')).toBeUndefined());
+    it('rejects Infinity', () =>
+      expect(errorFor('Infinity')).toBe('Enter a valid amount greater than 0.'));
+    it('rejects a goal that overflows i128 stroops', () =>
+      expect(errorFor('1e32')).toBe('Goal amount is too large.'));
+  });
+
+  describe('validateApplicationData', () => {
+    const limit = POOL_LIMITS.APPLICATION_DATA_MAX_BYTES;
+
+    it('accepts limit - 1', () =>
+      expect(validateApplicationData('a'.repeat(limit - 1))).toBeUndefined());
+    it('accepts the limit', () =>
+      expect(validateApplicationData('a'.repeat(limit))).toBeUndefined());
+    it('rejects limit + 1', () =>
+      expect(validateApplicationData('a'.repeat(limit + 1))).toBe(
+        `Application is too long (max ${limit} bytes).`,
+      ));
+    it('counts bytes for multi-byte text', () =>
+      expect(validateApplicationData('é'.repeat(limit / 2 + 1))).toBeDefined());
   });
 });

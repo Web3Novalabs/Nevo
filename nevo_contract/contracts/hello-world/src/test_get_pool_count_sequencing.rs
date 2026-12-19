@@ -49,7 +49,7 @@ fn test_get_pool_count_increments_by_one() {
         &creator,
         &String::from_str(&env, "Pool 1"),
         &String::from_str(&env, "Desc 1"),
-        &1_000_000u128,
+        &1_000_000i128,
         &100_000u64,
     );
     assert_eq!(pool_id_1, 1u32);
@@ -60,7 +60,7 @@ fn test_get_pool_count_increments_by_one() {
         &creator,
         &String::from_str(&env, "Pool 2"),
         &String::from_str(&env, "Desc 2"),
-        &2_000_000u128,
+        &2_000_000i128,
         &school,
         &200_000u64,
     );
@@ -72,7 +72,7 @@ fn test_get_pool_count_increments_by_one() {
         &creator,
         &String::from_str(&env, "Pool 3"),
         &String::from_str(&env, "Desc 3"),
-        &3_000_000u128,
+        &3_000_000i128,
         &300_000u64,
     );
     assert_eq!(pool_id_3, 3u32);
@@ -94,7 +94,7 @@ fn test_get_pool_count_matches_highest_valid_pool_id() {
             &creator,
             &String::from_str(&env, "Pool"),
             &String::from_str(&env, "Desc"),
-            &1_000_000u128,
+            &1_000_000i128,
             &100_000u64,
         );
         assert_eq!(pool_id, i);
@@ -123,19 +123,20 @@ fn test_get_pool_count_unaffected_by_closing_or_donating() {
     let creator = Address::generate(&env);
     let donor = Address::generate(&env);
     let token = create_token(&env, 1_000i128, &donor);
+    crate::test_support::use_funding_token(&env, &client, &token);
 
     let pool_id_1 = client.create_pool(
         &creator,
         &String::from_str(&env, "Pool 1"),
         &String::from_str(&env, "Desc 1"),
-        &1_000_000u128,
+        &1_000_000i128,
         &100_000u64,
     );
     let _pool_id_2 = client.create_pool(
         &creator,
         &String::from_str(&env, "Pool 2"),
         &String::from_str(&env, "Desc 2"),
-        &2_000_000u128,
+        &2_000_000i128,
         &200_000u64,
     );
 
@@ -155,7 +156,7 @@ fn test_get_pool_count_unaffected_by_closing_or_donating() {
         &creator,
         &String::from_str(&env, "Pool 3"),
         &String::from_str(&env, "Desc 3"),
-        &3_000_000u128,
+        &3_000_000i128,
         &300_000u64,
     );
     assert_eq!(pool_id_3, 3u32);
@@ -183,19 +184,19 @@ fn test_get_pool_count_interleaved_calls() {
     let creator_2 = Address::generate(&env);
 
     // Interleaved sequence of pool creations
-    let p1 = client.create_pool(&creator_1, &String::from_str(&env, "P1"), &String::from_str(&env, "D1"), &100u128, &100u64);
+    let p1 = client.create_pool(&creator_1, &String::from_str(&env, "P1"), &String::from_str(&env, "D1"), &100i128, &100u64);
     assert_eq!(p1, 1);
     assert_eq!(client.get_pool_count(), 1);
 
-    let p2 = client.create_pool_for_school(&creator_2, &String::from_str(&env, "P2"), &String::from_str(&env, "D2"), &200u128, &school_a, &200u64);
+    let p2 = client.create_pool_for_school(&creator_2, &String::from_str(&env, "P2"), &String::from_str(&env, "D2"), &200i128, &school_a, &200u64);
     assert_eq!(p2, 2);
     assert_eq!(client.get_pool_count(), 2);
 
-    let p3 = client.create_pool_for_school(&creator_1, &String::from_str(&env, "P3"), &String::from_str(&env, "D3"), &300u128, &school_b, &300u64);
+    let p3 = client.create_pool_for_school(&creator_1, &String::from_str(&env, "P3"), &String::from_str(&env, "D3"), &300i128, &school_b, &300u64);
     assert_eq!(p3, 3);
     assert_eq!(client.get_pool_count(), 3);
 
-    let p4 = client.create_pool(&creator_2, &String::from_str(&env, "P4"), &String::from_str(&env, "D4"), &400u128, &400u64);
+    let p4 = client.create_pool(&creator_2, &String::from_str(&env, "P4"), &String::from_str(&env, "D4"), &400i128, &400u64);
     assert_eq!(p4, 4);
     assert_eq!(client.get_pool_count(), 4);
 }

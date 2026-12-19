@@ -39,6 +39,12 @@ export class Donation {
   @Column({ name: 'refunded', type: 'boolean', default: false })
   refunded: boolean;
 
+  @Column({ name: 'refunded_at', type: 'timestamp', nullable: true })
+  refundedAt: Date | null;
+
+  @Column({ name: 'refund_tx_hash', type: 'varchar', length: 64, nullable: true })
+  refundTxHash: string | null;
+
   @Index()
   @CreateDateColumn({ name: 'created_at' })
   createdAt: Date;

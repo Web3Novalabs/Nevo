@@ -1,0 +1,13 @@
+{
+  "compilerOptions": {
+    "target": "ES2020",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "declaration": true,
+    "outDir": "./dist/cjs",
+    "rootDir": "./.cjs-src",
+    "strictNullChecks": true,
+    "skipLibCheck": true
+  },
+  "include": [".cjs-src/*"]
+}

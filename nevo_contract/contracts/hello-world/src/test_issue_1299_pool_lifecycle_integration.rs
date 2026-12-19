@@ -67,7 +67,7 @@ fn test_pool_lifecycle_full_integration_with_refund() {
 
     let title = String::from_str(&env, "Integration Lifecycle Pool");
     let description = String::from_str(&env, "Full lifecycle: create, contribute, transition, refund, close");
-    let goal = 10_000_000_000u128;
+    let goal = 10_000_000_000i128;
     let application_deadline = 500_000u64;
 
     // Mint tokens to both donors up front. Using one token consistently
@@ -78,6 +78,7 @@ fn test_pool_lifecycle_full_integration_with_refund() {
     let token = create_token(&env, donor1_mint, &donor1);
     StellarAssetClient::new(&env, &token).mint(&donor2, &donor2_mint);
     let token_client = token::Client::new(&env, &token);
+    crate::test_support::use_funding_token(&env, &client, &token);
 
     // ── Step 1: create pool with metadata ──────────────────────────────
     let pool_id = client.create_pool(&creator, &title, &description, &goal, &application_deadline);
@@ -86,7 +87,7 @@ fn test_pool_lifecycle_full_integration_with_refund() {
     assert_eq!(pool.0, pool_id);
     assert_eq!(pool.1, creator);
     assert_eq!(pool.2, goal);
-    assert_eq!(pool.3, 0u128, "collected starts at zero");
+    assert_eq!(pool.3, 0i128, "collected starts at zero");
     assert_eq!(pool.4, false, "pool starts open");
     assert_eq!(pool.5, application_deadline);
 
@@ -94,19 +95,23 @@ fn test_pool_lifecycle_full_integration_with_refund() {
     assert_eq!(stored_title, title);
     assert_eq!(stored_description, description);
 
-    assert_eq!(client.get_total_raised(&pool_id), 0u128);
+    assert_eq!(client.get_total_raised(&pool_id), 0i128);
     assert_eq!(client.get_donor_count(&pool_id), 0u32);
-    assert_eq!(client.get_contribution(&pool_id, &donor1), 0u128);
+    assert_eq!(client.get_contribution(&pool_id, &donor1), 0i128);
     assert_eq!(client.get_last_donation_at(&pool_id), 0u64);
-    assert_eq!(client.get_pool_deadline(&pool_id), 0u32);
+    // No explicit refund deadline: the effective one is the funding deadline
+    // (as a ledger: now + (deadline - now_ts) / 5 s, rounded up) plus the grace
+    // period.
+    let funding_ledger = 100 + ((application_deadline - 1_000 + 4) / 5) as u32;
+    assert_eq!(client.get_pool_deadline(&pool_id), funding_ledger + GRACE);
 
     // ── Step 2: first contribution (donor1) ─────────────────────────────
     let a1: i128 = 1_000_000_000;
     set_ledger_state(&env, 100, 1_000);
     client.donate_with_token(&pool_id, &donor1, &token, &a1);
 
-    assert_eq!(client.get_total_raised(&pool_id), a1 as u128);
-    assert_eq!(client.get_contribution(&pool_id, &donor1), a1 as u128);
+    assert_eq!(client.get_total_raised(&pool_id), a1 as i128);
+    assert_eq!(client.get_contribution(&pool_id, &donor1), a1 as i128);
     assert_eq!(client.get_donor_count(&pool_id), 1, "first-ever contributor");
     assert_eq!(client.get_last_donation_at(&pool_id), 1_000);
     assert_eq!(token_client.balance(&donor1), donor1_mint - a1);
@@ -116,8 +121,8 @@ fn test_pool_lifecycle_full_integration_with_refund() {
     set_ledger_state(&env, 100, 2_000);
     client.donate_with_token(&pool_id, &donor2, &token, &a2);
 
-    assert_eq!(client.get_total_raised(&pool_id), (a1 + a2) as u128);
-    assert_eq!(client.get_contribution(&pool_id, &donor2), a2 as u128);
+    assert_eq!(client.get_total_raised(&pool_id), (a1 + a2) as i128);
+    assert_eq!(client.get_contribution(&pool_id, &donor2), a2 as i128);
     assert_eq!(client.get_donor_count(&pool_id), 2, "second unique contributor");
     assert_eq!(client.get_last_donation_at(&pool_id), 2_000, "advances with each contribution");
     assert_eq!(token_client.balance(&donor2), donor2_mint - a2);
@@ -127,8 +132,8 @@ fn test_pool_lifecycle_full_integration_with_refund() {
     set_ledger_state(&env, 100, 3_000);
     client.donate_with_token(&pool_id, &donor1, &token, &a3);
 
-    assert_eq!(client.get_total_raised(&pool_id), (a1 + a2 + a3) as u128);
-    assert_eq!(client.get_contribution(&pool_id, &donor1), (a1 + a3) as u128);
+    assert_eq!(client.get_total_raised(&pool_id), (a1 + a2 + a3) as i128);
+    assert_eq!(client.get_contribution(&pool_id, &donor1), (a1 + a3) as i128);
     assert_eq!(
         client.get_donor_count(&pool_id),
         2,
@@ -140,7 +145,7 @@ fn test_pool_lifecycle_full_integration_with_refund() {
     // ── Step 5: state transition — pause, then resume ────────────────────
     client.set_pool_state(&pool_id, &PoolState::Paused);
     // Nothing should change purely from pausing.
-    assert_eq!(client.get_total_raised(&pool_id), (a1 + a2 + a3) as u128);
+    assert_eq!(client.get_total_raised(&pool_id), (a1 + a2 + a3) as i128);
     assert_eq!(client.get_donor_count(&pool_id), 2);
 
     client.set_pool_state(&pool_id, &PoolState::Active);
@@ -150,9 +155,9 @@ fn test_pool_lifecycle_full_integration_with_refund() {
     set_ledger_state(&env, 100, 4_000);
     client.donate_with_token(&pool_id, &donor2, &token, &a4);
 
-    let total_before_refund = (a1 + a2 + a3 + a4) as u128;
+    let total_before_refund = (a1 + a2 + a3 + a4) as i128;
     assert_eq!(client.get_total_raised(&pool_id), total_before_refund);
-    assert_eq!(client.get_contribution(&pool_id, &donor2), (a2 + a4) as u128);
+    assert_eq!(client.get_contribution(&pool_id, &donor2), (a2 + a4) as i128);
     assert_eq!(
         client.get_donor_count(&pool_id),
         2,
@@ -164,7 +169,8 @@ fn test_pool_lifecycle_full_integration_with_refund() {
     // ── Step 7: cancel the pool and set a refund deadline ────────────────
     client.set_pool_state(&pool_id, &PoolState::Cancelled);
 
-    let deadline: u32 = 200; // must be > current ledger sequence (100)
+    // The refund window may not open before the funding deadline's ledger.
+    let deadline: u32 = funding_ledger + 100;
     client.set_pool_deadline(&pool_id, &deadline);
     assert_eq!(client.get_pool_deadline(&pool_id), deadline);
 
@@ -196,32 +202,44 @@ fn test_pool_lifecycle_full_integration_with_refund() {
     assert_eq!(token_client.balance(&donor1), donor1_mint);
 
     // Donor1's contribution record is zeroed.
-    assert_eq!(client.get_contribution(&pool_id, &donor1), 0u128);
+    assert_eq!(client.get_contribution(&pool_id, &donor1), 0i128);
 
     // Pool metrics decrease by exactly the refunded amount.
-    let total_after_refund = total_before_refund - (refund_amount as u128);
+    let total_after_refund = total_before_refund - (refund_amount as i128);
     assert_eq!(client.get_total_raised(&pool_id), total_after_refund);
 
-    // Donor count is unaffected by a refund (donor1 is still a known donor,
-    // just with a zero balance) — refund_donation never touches "d_count".
-    assert_eq!(client.get_donor_count(&pool_id), 2);
+    // A full refund leaves donor1 with nothing in the pool, so they stop being
+    // a current donor (issue #1809); the lifetime count is unchanged.
+    assert_eq!(client.get_donor_count(&pool_id), 1);
+    assert_eq!(client.get_lifetime_donor_count(&pool_id), 2);
 
     // last_donation_at tracks *contributions*, not refunds, so it must not
     // have moved from the last real donation at t = 4_000.
     assert_eq!(client.get_last_donation_at(&pool_id), 4_000);
 
     // Donor2's contribution is untouched by donor1's refund.
-    assert_eq!(client.get_contribution(&pool_id, &donor2), (a2 + a4) as u128);
+    assert_eq!(client.get_contribution(&pool_id, &donor2), (a2 + a4) as i128);
 
-    // ── Step 9: close the pool (valid from Cancelled) ────────────────────
+    // ── Step 9: closing is rejected while donor2's funds are still held ──
+    assert_eq!(
+        client.try_close_pool(&pool_id),
+        Err(Ok(crate::test_support::contract_err(
+            ContractError::PoolHasUnrefundedFunds
+        )))
+    );
+
+    // ── Step 10: refund donor2, then close the pool (valid from Cancelled) ─
+    client.refund_donation(&pool_id, &donor2, &token);
+    assert_eq!(token_client.balance(&donor2), donor2_mint);
+    assert_eq!(client.get_total_raised(&pool_id), 0i128);
+    assert_eq!(client.get_donor_count(&pool_id), 0);
+
     client.close_pool(&pool_id);
 
     let pool = client.get_pool(&pool_id);
     assert_eq!(pool.4, true, "pool is closed");
-    assert_eq!(pool.3, total_after_refund, "closure does not alter collected");
+    assert_eq!(pool.3, 0i128, "closure does not alter collected");
 
-    // Final sanity: donor2's (never-refunded) contribution and the donor
-    // count both persist correctly through closure.
-    assert_eq!(client.get_contribution(&pool_id, &donor2), (a2 + a4) as u128);
-    assert_eq!(client.get_donor_count(&pool_id), 2);
+    // The lifetime count survives refunds and closure.
+    assert_eq!(client.get_lifetime_donor_count(&pool_id), 2);
 }

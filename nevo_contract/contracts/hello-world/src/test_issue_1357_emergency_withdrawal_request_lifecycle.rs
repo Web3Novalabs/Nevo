@@ -176,7 +176,7 @@ fn test_cleared_request_cannot_be_executed_again() {
 
 // (4) A second simultaneous request for the same pool is rejected.
 #[test]
-#[should_panic(expected = "EmergencyWithdrawalAlreadyRequested")]
+#[should_panic(expected = "Error(Contract, #53)")]
 fn test_second_active_request_for_same_pool_is_rejected() {
     let env = Env::default();
     let s = setup(&env);

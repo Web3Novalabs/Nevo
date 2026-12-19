@@ -12,7 +12,7 @@ use soroban_sdk::{
     Address, BytesN, Env, IntoVal, String, Val,
 };
 
-const GOAL: u128 = 1_000;
+const GOAL: i128 = 1_000;
 
 struct Setup<'a> {
     contract_id: Address,
@@ -89,17 +89,17 @@ fn test_donations_accepted_while_active_and_total_raised_tracks_them() {
 
     assert_eq!(s.client.get_total_raised(&s.pool_id), 0);
 
-    s.client.donate(&s.pool_id, &donor, &300u128);
+    s.client.donate(&s.pool_id, &donor, &300i128);
     assert_single_event(
         &env,
         &s.contract_id,
         DONATION_MADE,
         s.pool_id,
-        (donor.clone(), 300u128, 300u128).into_val(&env),
+        (donor.clone(), 300i128, 300i128).into_val(&env),
     );
     assert_eq!(s.client.get_total_raised(&s.pool_id), 300);
 
-    s.client.donate(&s.pool_id, &donor, &200u128);
+    s.client.donate(&s.pool_id, &donor, &200i128);
     assert_eq!(s.client.get_total_raised(&s.pool_id), 500);
     assert!(!s.client.get_pool(&s.pool_id).4, "pool must still be open");
 }
@@ -114,13 +114,13 @@ fn test_donate_claim_close_sequence_keeps_totals_and_event_order() {
     let donor = Address::generate(&env);
 
     // Step 1: donation while Active.
-    s.client.donate(&s.pool_id, &donor, &600u128);
+    s.client.donate(&s.pool_id, &donor, &600i128);
     assert_single_event(
         &env,
         &s.contract_id,
         DONATION_MADE,
         s.pool_id,
-        (donor.clone(), 600u128, 600u128).into_val(&env),
+        (donor.clone(), 600i128, 600i128).into_val(&env),
     );
     assert_eq!(s.client.get_total_raised(&s.pool_id), 600);
 
@@ -154,7 +154,7 @@ fn test_donate_claim_close_sequence_keeps_totals_and_event_order() {
         &s.contract_id,
         POOL_CLOSED,
         s.pool_id,
-        (s.sponsor.clone(), 600u128).into_val(&env),
+        (s.sponsor.clone(), 600i128).into_val(&env),
     );
 
     // Closure is visible via get_pool, and totals/claims are unchanged.
@@ -193,12 +193,12 @@ fn test_close_pool_blocks_further_donations() {
     let s = setup(&env);
     let donor = Address::generate(&env);
 
-    s.client.donate(&s.pool_id, &donor, &500u128);
+    s.client.donate(&s.pool_id, &donor, &500i128);
     s.client.set_pool_state(&s.pool_id, &PoolState::Disbursed);
     s.client.close_pool(&s.pool_id);
 
     // PoolIsClosed
-    s.client.donate(&s.pool_id, &donor, &100u128);
+    s.client.donate(&s.pool_id, &donor, &100i128);
 }
 
 // (3) Once closed, the pool accepts no further claims (PoolIsClosed); claims
@@ -210,7 +210,7 @@ fn test_claim_after_close_is_rejected() {
     let s = setup(&env);
     let donor = Address::generate(&env);
 
-    s.client.donate(&s.pool_id, &donor, &500u128);
+    s.client.donate(&s.pool_id, &donor, &500i128);
     s.client
         .claim_funds(&s.student, &s.pool_id, &100i128, &s.token);
     s.client.set_pool_state(&s.pool_id, &PoolState::Disbursed);
@@ -227,10 +227,10 @@ fn test_total_raised_unchanged_by_rejected_donation_after_close() {
     let s = setup(&env);
     let donor = Address::generate(&env);
 
-    s.client.donate(&s.pool_id, &donor, &500u128);
+    s.client.donate(&s.pool_id, &donor, &500i128);
     s.client.set_pool_state(&s.pool_id, &PoolState::Disbursed);
     s.client.close_pool(&s.pool_id);
 
-    assert!(s.client.try_donate(&s.pool_id, &donor, &100u128).is_err());
+    assert!(s.client.try_donate(&s.pool_id, &donor, &100i128).is_err());
     assert_eq!(s.client.get_total_raised(&s.pool_id), 500);
 }
