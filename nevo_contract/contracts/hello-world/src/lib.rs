@@ -578,6 +578,56 @@ fn require_pool_exists(env: &Env, pool_id: u32) {
     }
 }
 
+/// Issue #1659: the only place an existing application's status is written.
+///
+/// Enforces the pool-state, applicant and transition rules for every entry
+/// point: decisions are frozen once a pool is closed or cancelled. It performs
+/// no authorization, so callers must authorize the decision first. Auth is left
+/// out because requiring it twice in one invocation fails with
+/// `Error(Auth, ExistingValue)`.
+fn transition_application(env: &Env, pool_id: u32, student: &Address, status: ApplicationStatus) {
+    let pool: Pool = env
+        .storage()
+        .persistent()
+        .get::<_, Pool>(&pool_id)
+        .unwrap_or_else(|| env.panic_with_error(ContractError::PoolNotFound));
+
+    if pool.is_closed || pool.state == PoolState::Closed {
+        env.panic_with_error(ContractError::PoolIsClosed);
+    }
+
+    if pool.state == PoolState::Cancelled {
+        env.panic_with_error(ContractError::InvalidPoolState);
+    }
+
+    let applicant_key = (Symbol::new(env, APPLICANT_PREFIX), pool_id, student.clone());
+    if !env.storage().persistent().has(&applicant_key) {
+        env.panic_with_error(ContractError::StudentHasNotApplied);
+    }
+
+    let application_key = (
+        Symbol::new(env, CLAIMED_AMOUNT_PREFIX),
+        pool_id,
+        student.clone(),
+    );
+    let mut application: Application = env
+        .storage()
+        .persistent()
+        .get::<_, Application>(&application_key)
+        .unwrap_or_else(|| env.panic_with_error(ContractError::ApplicationStatusNotFound));
+
+    if let Err(err) = validate_transition(&application.status, &status, application.amount_claimed)
+    {
+        env.panic_with_error(err);
+    }
+
+    application.status = status;
+    env.storage()
+        .persistent()
+        .set(&application_key, &application);
+    extend_persistent_ttl(env, &application_key);
+}
+
 fn pool_claimed(env: &Env, pool_id: u32) -> i128 {
     let storage = env.storage().persistent();
     let total_key = (Symbol::new(env, POOL_CLAIMED_PREFIX), pool_id);
@@ -1508,32 +1558,9 @@ impl Contract {
         extend_instance_ttl(&env);
         school.require_auth();
 
-        let pool: Pool = env
-            .storage()
-            .persistent()
-            .get::<_, Pool>(&pool_id)
-            .unwrap_or_else(|| env.panic_with_error(ContractError::PoolNotFound));
-
-        if pool.is_closed {
-            env.panic_with_error(ContractError::PoolIsClosed);
-        }
-
-        if pool.state == PoolState::Cancelled {
-            env.panic_with_error(ContractError::InvalidPoolState);
-        }
-
         let linked_school = Self::get_pool_school(env.clone(), pool_id);
         if linked_school != school {
             env.panic_with_error(ContractError::OnlyLinkedSchoolCanApprove);
-        }
-
-        let applicant_key = (
-            Symbol::new(&env, APPLICANT_PREFIX),
-            pool_id,
-            student.clone(),
-        );
-        if !env.storage().persistent().has(&applicant_key) {
-            env.panic_with_error(ContractError::StudentHasNotApplied);
         }
 
         let status = if approved {
@@ -1541,6 +1568,7 @@ impl Contract {
         } else {
             ApplicationStatus::Rejected
         };
+        transition_application(&env, pool_id, &student, status);
         // Auth for `school` was already required above; going through the public
         // `set_application_status` would require it a second time in the same
         // invocation, which the host rejects (Error(Auth, ExistingValue)).
@@ -1565,28 +1593,17 @@ impl Contract {
     ///
     /// # Panics
     /// - `ContractError::PoolNotFound` if pool_id is invalid
+    /// - `ContractError::PoolIsClosed` if the pool has been closed
+    /// - `ContractError::InvalidPoolState` if the pool is in Cancelled state
+    /// - `ContractError::UnauthorizedAdmin` if `school` is neither the linked
+    ///   school nor the admin
     /// - `ContractError::StudentHasNotApplied` if the student never applied
     /// - `ContractError::InvalidStatusTransition` if the application is not
     ///   `Approved` or the student has already claimed funds
     pub fn revoke_application(env: Env, pool_id: u32, school: Address, student: Address) {
         school.require_auth();
-
-        let applicant_key = (
-            Symbol::new(&env, APPLICANT_PREFIX),
-            pool_id,
-            student.clone(),
-        );
-        if !env.storage().persistent().has(&applicant_key) {
-            env.panic_with_error(ContractError::StudentHasNotApplied);
-        }
-
-        Self::set_application_status(
-            env.clone(),
-            school,
-            pool_id,
-            student.clone(),
-            ApplicationStatus::Revoked,
-        );
+        Self::require_linked_school_or_admin(&env, pool_id, &school);
+        transition_application(&env, pool_id, &student, ApplicationStatus::Revoked);
 
         env.events()
             .publish((APP_REVOKED, pool_id), (student.clone(),));
@@ -1850,10 +1867,21 @@ impl Contract {
 
     /// Set application status for a student in a pool.
     ///
-    /// The status is stored only inside the `Application` record. The
-    /// transition is validated against the documented state machine
-    /// (see [`ApplicationStatus`]) and rejected with
-    /// `ContractError::InvalidStatusTransition` when not permitted.
+    /// Callable by the linked school or the platform admin. Issue #1659: it
+    /// enforces the same pool-state, applicant and transition rules as
+    /// [`Contract::approve_application`], so it cannot be used to bypass them.
+    /// The status is stored only inside the `Application` record.
+    ///
+    /// # Panics
+    /// - `ContractError::PoolNotFound` if pool_id is invalid
+    /// - `ContractError::PoolIsClosed` if the pool has been closed
+    /// - `ContractError::InvalidPoolState` if the pool is in Cancelled state
+    /// - `ContractError::UnauthorizedAdmin` if `caller` is neither the linked
+    ///   school nor the admin
+    /// - `ContractError::StudentHasNotApplied` if the student never applied
+    /// - `ContractError::InvalidStatusTransition` if the state machine (see
+    ///   [`ApplicationStatus`]) does not permit the change, including any
+    ///   change after the student has claimed funds
     pub fn set_application_status(
         env: Env,
         caller: Address,
@@ -1863,16 +1891,22 @@ impl Contract {
     ) {
         extend_instance_ttl(&env);
         caller.require_auth();
+        Self::require_linked_school_or_admin(&env, pool_id, &caller);
+        transition_application(&env, pool_id, &student, status);
+    }
+
+    /// Internal: fail unless `caller` is the pool's linked school or the admin.
+    /// Does not authorize `caller`.
+    fn require_linked_school_or_admin(env: &Env, pool_id: u32, caller: &Address) {
         let linked_school = Self::get_pool_school(env.clone(), pool_id);
-        let admin_key = Symbol::new(&env, ADMIN_KEY);
         let is_admin = env
             .storage()
             .instance()
-            .get::<_, Address>(&admin_key)
-            .map(|a| a == caller)
+            .get::<_, Address>(&Symbol::new(env, ADMIN_KEY))
+            .map(|a| a == *caller)
             .unwrap_or(false);
 
-        if caller != linked_school && !is_admin {
+        if *caller != linked_school && !is_admin {
             env.panic_with_error(ContractError::UnauthorizedAdmin);
         }
         Self::write_application_status(&env, pool_id, &student, status);
@@ -3230,6 +3264,7 @@ mod test_issue_1332_claim_protocol_fees;
 mod test_issue_1333_creation_fee_config;
 mod test_issue_1334_get_pool_metadata;
 mod test_issue_1650_token_resolution;
+mod test_issue_1659_application_status_guards;
 mod test_issue_1651_1653;
 
 

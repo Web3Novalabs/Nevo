@@ -49,7 +49,8 @@ export class AuthController {
     summary: 'Request a login challenge',
     description:
       'Issues a single-use nonce for the given Stellar public key. Sign it ' +
-      'with the wallet and exchange it for a JWT via POST /auth/verify.',
+      'with the wallet (SEP-53 signMessage) and exchange it for a JWT via ' +
+      'POST /auth/verify. The nonce only authenticates the key it was issued to.',
   })
   @ApiQuery({
     name: 'publicKey',
@@ -92,7 +93,12 @@ export class AuthController {
         },
         signature: {
           type: 'string',
-          description: 'Base64-encoded signature over `message`.',
+          description:
+            'Ed25519 signature of `message`. Wallets: the base64 SEP-53 ' +
+            'signature returned by signMessage, i.e. over ' +
+            'sha256("Stellar Signed Message:\\n" + message). Scripted clients ' +
+            'may instead send a hex signature over the raw message bytes ' +
+            '(legacy format).',
         },
         message: {
           type: 'string',
@@ -105,7 +111,15 @@ export class AuthController {
     description: 'Access token and the authenticated user.',
     type: AuthResultDto,
   })
-  @ApiUnauthorizedResponse({ description: 'Signature or nonce is invalid.' })
+  @ApiBadRequestResponse({
+    description:
+      'A field is missing or malformed, e.g. signature is neither base64 nor hex.',
+  })
+  @ApiUnauthorizedResponse({
+    description:
+      'Signature is invalid, or the nonce is unknown, used, expired or was ' +
+      'issued to another public key.',
+  })
   @Throttle({ default: { limit: 5, ttl: 60000 } })
   @Post('verify')
   verify(@Body() dto: VerifyAuthDto): Promise<AuthResult> {

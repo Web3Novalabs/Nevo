@@ -405,7 +405,6 @@ fn test_single_actions_emit_exactly_one_event() {
         .apply_to_pool(&s.pool_id, &student, &String::from_str(&env, "application"));
     assert_eq!(event_count(&env, &s.contract_id), 1, "apply_to_pool");
 
-    // approve_application delegates to set_application_status.
     s.client
         .approve_application(&s.pool_id, &s.school, &student, &true);
     assert_eq!(event_count(&env, &s.contract_id), 1, "approve_application");

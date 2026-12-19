@@ -400,7 +400,7 @@ describe('AuthController (challenge/verify)', () => {
       });
     });
 
-    it('rejects a non-hex signature', async () => {
+    it('rejects a signature that is neither base64 nor hex', async () => {
       await expectRejected({
         publicKey,
         signature: 'zzzz-not-hex',
