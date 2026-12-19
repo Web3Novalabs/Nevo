@@ -21,7 +21,7 @@ fn create_named_pool(env: &Env, client: &ContractClient<'_>, title: &str) -> u32
         &creator,
         &String::from_str(env, title),
         &String::from_str(env, "Enumeration test"),
-        &1_000_000u128,
+        &1_000_000i128,
         &100_000u64,
     )
 }

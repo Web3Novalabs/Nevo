@@ -98,9 +98,14 @@ describe('PoolsController', () => {
         contractPoolId: '1',
         description: 'Updated description',
       };
+      jest
+        .spyOn(service, 'findByContractId')
+        .mockResolvedValue({ contractPoolId: '1', creatorWallet: 'GCREATOR' });
       jest.spyOn(service, 'updateMeta').mockResolvedValue(mockPool);
 
-      const result = await controller.updateMeta('1', dto);
+      const result = await controller.updateMeta('1', dto, {
+        user: { publicKey: 'GCREATOR' },
+      });
 
       expect(result).toEqual(mockPool);
       expect(service.updateMeta).toHaveBeenCalledWith('1', dto);
@@ -108,11 +113,12 @@ describe('PoolsController', () => {
 
     it('should throw NotFoundException when pool not found', async () => {
       const dto: UpdatePoolDto = { description: 'Updated description' };
-      jest.spyOn(service, 'updateMeta').mockResolvedValue(null);
+      jest.spyOn(service, 'findByContractId').mockResolvedValue(null);
 
-      await expect(controller.updateMeta('999', dto)).rejects.toThrow(
-        'Pool not found',
-      );
+      await expect(
+        controller.updateMeta('999', dto, { user: { publicKey: 'GCREATOR' } }),
+      ).rejects.toThrow('Pool not found');
+      expect(service.updateMeta).not.toHaveBeenCalled();
     });
   });
 });
@@ -158,6 +164,23 @@ describe('PoolsController (create — Issue #1696)', () => {
     };
     contractService = {
       getPoolOnChain: jest.fn(),
+describe('PoolsController (updateMeta auth)', () => {
+  let app: INestApplication;
+  let poolsService: {
+    findByContractId: jest.Mock;
+    updateMeta: jest.Mock;
+  };
+  const jwtSecret = process.env.JWT_SECRET ?? 'dev-secret';
+  const signToken = (sub: string) =>
+    new JwtService({ secret: jwtSecret }).sign({ sub, tokenVersion: 0 });
+  const dto: UpdatePoolDto = { description: 'Updated description' };
+
+  beforeEach(async () => {
+    poolsService = {
+      findByContractId: jest
+        .fn()
+        .mockResolvedValue({ contractPoolId: '1', creatorWallet: 'GCREATOR' }),
+      updateMeta: jest.fn().mockResolvedValue({ contractPoolId: '1', ...dto }),
     };
 
     const moduleRef: TestingModule = await Test.createTestingModule({
@@ -167,6 +190,7 @@ describe('PoolsController (create — Issue #1696)', () => {
         { provide: DonationsService, useValue: {} },
         { provide: ContractService, useValue: contractService },
         { provide: JwtService, useValue: {} },
+        { provide: ContractService, useValue: {} },
         {
           provide: UsersService,
           useValue: {
@@ -342,6 +366,47 @@ describe('PoolsController (create — Issue #1696)', () => {
 // ---------------------------------------------------------------------------
 // Withdraw auth tests
 // ---------------------------------------------------------------------------
+
+  it('rejects an unauthenticated update with 401', async () => {
+    await request(app.getHttpServer()).patch('/pools/1').send(dto).expect(401);
+
+    expect(poolsService.findByContractId).not.toHaveBeenCalled();
+    expect(poolsService.updateMeta).not.toHaveBeenCalled();
+  });
+
+  it('forbids an update from a wallet that is not the pool creator', async () => {
+    await request(app.getHttpServer())
+      .patch('/pools/1')
+      .set('Authorization', `Bearer ${signToken('GATTACKER')}`)
+      .send(dto)
+      .expect(403);
+
+    expect(poolsService.updateMeta).not.toHaveBeenCalled();
+  });
+
+  it('lets the pool creator update the metadata', async () => {
+    await request(app.getHttpServer())
+      .patch('/pools/1')
+      .set('Authorization', `Bearer ${signToken('GCREATOR')}`)
+      .send(dto)
+      .expect(200)
+      .expect({ contractPoolId: '1', ...dto });
+
+    expect(poolsService.updateMeta).toHaveBeenCalledWith('1', dto);
+  });
+
+  it('returns 404 when the pool does not exist', async () => {
+    poolsService.findByContractId.mockResolvedValue(null);
+
+    await request(app.getHttpServer())
+      .patch('/pools/999')
+      .set('Authorization', `Bearer ${signToken('GCREATOR')}`)
+      .send(dto)
+      .expect(404);
+
+    expect(poolsService.updateMeta).not.toHaveBeenCalled();
+  });
+});
 
 describe('PoolsController (withdraw auth)', () => {
   let app: INestApplication;

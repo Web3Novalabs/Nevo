@@ -7,7 +7,7 @@
     "packages/nevo-contract-client"
   ],
   "scripts": {
-    "prepare": "husky",
+    "prepare": "husky && npm run build -w @nevo/contract-client",
     "generate:contract-bindings": "bash scripts/generate-contract-bindings.sh",
     "check:contract-bindings": "bash scripts/generate-contract-bindings.sh && git diff --exit-code -- packages/nevo-contract-client"
   },

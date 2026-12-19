@@ -247,7 +247,7 @@ fn test_registered_school_enables_pool_creation() {
         &creator,
         &String::from_str(&env, "Registered School Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &school,
         &100_000u64,
     );

@@ -24,6 +24,7 @@ import {
   ApiOperation,
   ApiParam,
   ApiTags,
+  ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
 import type { Request } from 'express';
 import { PoolsService } from './pools.service.js';
@@ -155,16 +156,32 @@ export class PoolsController {
     summary: 'Update off-chain pool metadata',
     description:
       'Updates description, image and category. On-chain fields such as the ' +
-      'goal and creator cannot be changed here.',
+      'goal and creator cannot be changed here. Only the authenticated pool ' +
+      'creator may update it.',
   })
+  @ApiBearerAuth('bearer')
   @ApiParam({ name: 'id', description: 'On-chain pool id.' })
   @ApiOkResponse({ description: 'The updated pool.', type: PoolResponseDto })
   @ApiNotFoundResponse({ description: 'No pool with that id.' })
+  @ApiUnauthorizedResponse({ description: 'Missing or invalid token.' })
+  @ApiForbiddenResponse({
+    description: 'Authenticated wallet is not the pool creator.',
+  })
+  @UseGuards(JwtAuthGuard)
   @Patch(':id')
-  async updateMeta(@Param('id') id: string, @Body() dto: UpdatePoolDto) {
-    const pool = await this.poolsService.updateMeta(id, dto);
+  async updateMeta(
+    @Param('id') id: string,
+    @Body() dto: UpdatePoolDto,
+    @Req() req: { user: { publicKey: string } },
+  ) {
+    const pool = await this.poolsService.findByContractId(id);
     if (!pool) throw new NotFoundException('Pool not found');
-    return pool;
+    if (pool.creatorWallet !== req.user.publicKey) {
+      throw new ForbiddenException('Only the pool creator may edit this pool');
+    }
+    const updated = await this.poolsService.updateMeta(id, dto);
+    if (!updated) throw new NotFoundException('Pool not found');
+    return updated;
   }
 
   @ApiOperation({

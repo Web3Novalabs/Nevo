@@ -1,163 +1,244 @@
 #![cfg(test)]
-//! Issue #1458 — get_donor_count never decrements after a full refund_donation.
+//! Issues #1458 and #1809 — `get_donor_count` after a full `refund_donation`.
 //!
-//! The donor-existence flag (pool_id, "donor", donor) and d_count are set
-//! permanently on first donation. refund_donation zeroes the contribution key
-//! but never clears the flag or decrements d_count.
-//!
-//! These tests document the current behaviour: the count is a lifetime
-//! unique-donor count, not a current-donor count.
+//! #1458 reported that the donor flag and `d_count` were set on the first
+//! donation and never cleared, so the count stayed at its peak after every
+//! donor refunded. #1809 fixed it: a full refund removes the donor flag and
+//! decrements the count, so `get_donor_count` is the number of donors that
+//! currently have funds in the pool. `get_lifetime_donor_count` keeps the
+//! number of distinct donors who ever contributed.
 
 use super::*;
+use crate::test_support::create_token;
 use soroban_sdk::{
-    testutils::{Address as _, Ledger},
+    testutils::{Address as _, Events as _, Ledger as _},
     token::StellarAssetClient,
-    Address, Env, String,
+    Address, Env, IntoVal, String, Val, Vec,
 };
 
-fn create_token(env: &Env, amount: i128, recipient: &Address) -> Address {
-    let admin = Address::generate(env);
-    let token = env.register_stellar_asset_contract_v2(admin.clone());
-    let sac = StellarAssetClient::new(env, &token.address());
-    sac.mint(recipient, &amount);
-    token.address()
-}
+const START_SEQUENCE: u32 = 10;
+/// The pool's application window is 100 s, which is 20 ledgers at 5 s each.
+const APPLICATION_DEADLINE_SECS: u64 = 100;
+/// Refund deadline: the first ledger at which the funding window has closed.
+const REFUND_DEADLINE: u32 = START_SEQUENCE + 20;
+/// First ledger at which `refund_donation` succeeds.
+const PAST_GRACE: u32 = REFUND_DEADLINE + REFUND_GRACE_PERIOD_LEDGERS + 1;
 
-/// Issue #1458, test 1.
-///
-/// A single donor contributes to a pool and then fully refunds. The contract
-/// zeroes the contribution record but never clears the donor-existence flag or
-/// decrements d_count. get_donor_count therefore still returns 1 after the
-/// refund.
-#[test]
-fn test_donor_count_persists_after_full_refund() {
-    let env = Env::default();
+/// Registers the contract, a pool with an early ledger deadline and a token
+/// that is both the pool token and the platform crowdfunding token.
+fn setup(env: &Env) -> (ContractClient<'_>, u32, Address) {
     env.mock_all_auths();
-
+    env.ledger().set_sequence_number(START_SEQUENCE);
     let contract_id = env.register(Contract, ());
-    let client = ContractClient::new(&env, &contract_id);
+    let client = ContractClient::new(env, &contract_id);
 
-    let creator = Address::generate(&env);
-    let donor = Address::generate(&env);
-
-    let token = create_token(&env, 1_000_000, &donor);
+    let token = create_token(env, 0, &Address::generate(env));
 
     let pool_id = client.create_pool(
-        &creator,
-        &String::from_str(&env, "Issue 1458 Pool"),
-        &String::from_str(&env, "Donor count after refund"),
-        &1_000_000i128,
-        &1_000_000u64,
+        &Address::generate(env),
+        &String::from_str(env, "Issue 1809 Pool"),
+        &String::from_str(env, "Donor count after refund"),
+        &10_000_000i128,
+        &APPLICATION_DEADLINE_SECS,
     );
-
-    // Set an early ledger-sequence deadline so the grace period is reachable
-    // without advancing the timestamp.
-    client.set_pool_deadline(&pool_id, &1u32);
+    client.set_pool_deadline(&pool_id, &REFUND_DEADLINE);
     client.set_pool_token(&pool_id, &token);
+
+    let admin = Address::generate(env);
+    client.set_admin(&admin);
+    client.set_crowdfunding_token(&admin, &token);
+
+    (client, pool_id, token)
+}
+
+fn funded_donor(env: &Env, token: &Address, amount: i128) -> Address {
+    let donor = Address::generate(env);
+    StellarAssetClient::new(env, token).mint(&donor, &amount);
+    donor
+}
+
+/// Issue #1458, test 1 — fixed by #1809.
+///
+/// A single donor contributes and then fully refunds: the current count drops
+/// to 0 while the lifetime count stays at 1.
+#[test]
+fn test_donor_count_drops_after_full_refund() {
+    let env = Env::default();
+    let (client, pool_id, token) = setup(&env);
+    let donor = funded_donor(&env, &token, 1_000_000);
 
     client.donate_with_token(&pool_id, &donor, &token, &500_000i128);
-
-    // Confirm the donor is counted before refund.
     assert_eq!(client.get_donor_count(&pool_id), 1);
 
-    // Advance past deadline (1) + grace period (17280 ledgers).
-    env.ledger().set_sequence_number(17_281);
-
+    env.ledger().set_sequence_number(PAST_GRACE);
     client.refund_donation(&pool_id, &donor, &token);
 
-    // Bug: d_count was never decremented. Count is still 1, not 0.
+    assert_eq!(client.get_donor_count(&pool_id), 0);
+    assert_eq!(client.get_lifetime_donor_count(&pool_id), 1);
+}
+
+/// Issue #1458, test 2 — fixed by #1809.
+///
+/// Two donors both fully refund: the count follows each refund down to 0.
+#[test]
+fn test_donor_count_is_zero_after_all_donors_refunded() {
+    let env = Env::default();
+    let (client, pool_id, token) = setup(&env);
+    let donor_a = funded_donor(&env, &token, 500_000);
+    let donor_b = funded_donor(&env, &token, 500_000);
+
+    client.donate_with_token(&pool_id, &donor_a, &token, &400_000i128);
+    client.donate_with_token(&pool_id, &donor_b, &token, &300_000i128);
+    assert_eq!(client.get_donor_count(&pool_id), 2);
+
+    env.ledger().set_sequence_number(PAST_GRACE);
+
+    client.refund_donation(&pool_id, &donor_a, &token);
     assert_eq!(client.get_donor_count(&pool_id), 1);
+
+    client.refund_donation(&pool_id, &donor_b, &token);
+    assert_eq!(client.get_donor_count(&pool_id), 0);
+    assert_eq!(client.get_lifetime_donor_count(&pool_id), 2);
 }
 
-/// Issue #1458, test 2.
+/// Issue #1458, test 3 — fixed by #1809.
 ///
-/// Two donors each contribute and then both fully refund. get_donor_count
-/// still reports 2 because the counter is incremented on first donation and
-/// never decremented on refund.
+/// `get_contribution` and `get_donor_count` agree after a full refund: both
+/// report that the donor no longer has funds in the pool.
 #[test]
-fn test_donor_count_nonzero_after_all_donors_refunded() {
+fn test_contribution_and_donor_count_agree_after_refund() {
     let env = Env::default();
-    env.mock_all_auths();
-
-    let contract_id = env.register(Contract, ());
-    let client = ContractClient::new(&env, &contract_id);
-
-    let creator = Address::generate(&env);
-    let donor_a = Address::generate(&env);
-    let donor_b = Address::generate(&env);
-
-    let token_a = create_token(&env, 500_000, &donor_a);
-    // donor_b needs the same token; mint to them too.
-    StellarAssetClient::new(&env, &token_a).mint(&donor_b, &500_000i128);
-
-    let pool_id = client.create_pool(
-        &creator,
-        &String::from_str(&env, "Issue 1458 Two-Donor Pool"),
-        &String::from_str(&env, "Both donors refund, count stays at 2"),
-        &1_000_000i128,
-        &1_000_000u64,
-    );
-
-    client.set_pool_deadline(&pool_id, &1u32);
-    client.set_pool_token(&pool_id, &token_a);
-
-    client.donate_with_token(&pool_id, &donor_a, &token_a, &400_000i128);
-    client.donate_with_token(&pool_id, &donor_b, &token_a, &300_000i128);
-
-    assert_eq!(client.get_donor_count(&pool_id), 2);
-
-    env.ledger().set_sequence_number(17_281);
-
-    client.refund_donation(&pool_id, &donor_a, &token_a);
-    client.refund_donation(&pool_id, &donor_b, &token_a);
-
-    // Bug: count is never decremented. After both donors refund fully, the
-    // contract still reports 2.
-    assert_eq!(client.get_donor_count(&pool_id), 2);
-}
-
-/// Issue #1458, test 3.
-///
-/// After a full refund, get_contribution correctly returns 0 (the contribution
-/// record is zeroed). get_donor_count, however, still returns 1 because the
-/// donor-existence flag was never cleared. This shows the inconsistency
-/// between the two getters.
-#[test]
-fn test_get_contribution_zeroed_but_donor_flag_keeps_count() {
-    let env = Env::default();
-    env.mock_all_auths();
-
-    let contract_id = env.register(Contract, ());
-    let client = ContractClient::new(&env, &contract_id);
-
-    let creator = Address::generate(&env);
-    let donor = Address::generate(&env);
-
-    let token = create_token(&env, 1_000_000, &donor);
-
-    let pool_id = client.create_pool(
-        &creator,
-        &String::from_str(&env, "Issue 1458 Consistency Pool"),
-        &String::from_str(&env, "Contribution zeroed, count not"),
-        &1_000_000i128,
-        &1_000_000u64,
-    );
-
-    client.set_pool_deadline(&pool_id, &1u32);
-    client.set_pool_token(&pool_id, &token);
+    let (client, pool_id, token) = setup(&env);
+    let donor = funded_donor(&env, &token, 1_000_000);
 
     client.donate_with_token(&pool_id, &donor, &token, &750_000i128);
     assert_eq!(client.get_contribution(&pool_id, &donor), 750_000i128);
     assert_eq!(client.get_donor_count(&pool_id), 1);
 
-    env.ledger().set_sequence_number(17_281);
-
+    env.ledger().set_sequence_number(PAST_GRACE);
     client.refund_donation(&pool_id, &donor, &token);
 
-    // Contribution is correctly zeroed after refund.
     assert_eq!(client.get_contribution(&pool_id, &donor), 0i128);
+    assert_eq!(client.get_donor_count(&pool_id), 0);
+}
 
-    // Bug: donor count is not decremented — still 1 even though no active
-    // contribution exists.
+/// Issue #1809: donate -> refund -> donate counts the donor as current again,
+/// but only once in the lifetime count.
+#[test]
+fn test_donate_refund_donate_counts_current_donor_but_not_a_new_lifetime_donor() {
+    let env = Env::default();
+    let (client, pool_id, token) = setup(&env);
+    let donor = funded_donor(&env, &token, 1_000_000);
+
+    client.donate_with_token(&pool_id, &donor, &token, &400_000i128);
     assert_eq!(client.get_donor_count(&pool_id), 1);
+    assert_eq!(client.get_lifetime_donor_count(&pool_id), 1);
+
+    env.ledger().set_sequence_number(PAST_GRACE);
+    client.refund_donation(&pool_id, &donor, &token);
+    assert_eq!(client.get_donor_count(&pool_id), 0);
+
+    // The pool is past its deadline, so reopen the funding window by moving
+    // the deadline forward before the re-donation.
+    client.set_pool_deadline(&pool_id, &(PAST_GRACE + 100_000));
+    client.donate_with_token(&pool_id, &donor, &token, &250_000i128);
+
+    assert_eq!(client.get_donor_count(&pool_id), 1);
+    assert_eq!(client.get_lifetime_donor_count(&pool_id), 1);
+    assert_eq!(client.get_contribution(&pool_id, &donor), 250_000i128);
+}
+
+/// Several donations by the same donor count once, and a second donor's refund
+/// does not affect the first donor.
+#[test]
+fn test_repeat_donations_count_once_and_refunds_are_independent() {
+    let env = Env::default();
+    let (client, pool_id, token) = setup(&env);
+    let donor_a = funded_donor(&env, &token, 1_000_000);
+    let donor_b = funded_donor(&env, &token, 1_000_000);
+
+    client.donate_with_token(&pool_id, &donor_a, &token, &100_000i128);
+    client.donate_with_token(&pool_id, &donor_a, &token, &100_000i128);
+    client.donate_with_token(&pool_id, &donor_b, &token, &100_000i128);
+    assert_eq!(client.get_donor_count(&pool_id), 2);
+
+    env.ledger().set_sequence_number(PAST_GRACE);
+    client.refund_donation(&pool_id, &donor_b, &token);
+
+    assert_eq!(client.get_donor_count(&pool_id), 1);
+    assert_eq!(client.get_contribution(&pool_id, &donor_a), 200_000i128);
+}
+
+/// A second refund by the same donor is rejected and must not decrement the
+/// count again.
+#[test]
+fn test_second_refund_does_not_decrement_count_again() {
+    let env = Env::default();
+    let (client, pool_id, token) = setup(&env);
+    let donor_a = funded_donor(&env, &token, 1_000_000);
+    let donor_b = funded_donor(&env, &token, 1_000_000);
+
+    client.donate_with_token(&pool_id, &donor_a, &token, &100_000i128);
+    client.donate_with_token(&pool_id, &donor_b, &token, &100_000i128);
+
+    env.ledger().set_sequence_number(PAST_GRACE);
+    client.refund_donation(&pool_id, &donor_a, &token);
+    assert_eq!(client.get_donor_count(&pool_id), 1);
+
+    assert_eq!(
+        client.try_refund_donation(&pool_id, &donor_a, &token),
+        Err(Ok(crate::test_support::contract_err(
+            ContractError::NoContributionToRefund
+        )))
+    );
+    assert_eq!(client.get_donor_count(&pool_id), 1);
+}
+
+/// The refund event carries the updated donor count as its third field.
+#[test]
+fn test_refund_event_includes_updated_donor_count() {
+    let env = Env::default();
+    let (client, pool_id, token) = setup(&env);
+    let donor_a = funded_donor(&env, &token, 1_000_000);
+    let donor_b = funded_donor(&env, &token, 1_000_000);
+
+    client.donate_with_token(&pool_id, &donor_a, &token, &100_000i128);
+    client.donate_with_token(&pool_id, &donor_b, &token, &200_000i128);
+
+    env.ledger().set_sequence_number(PAST_GRACE);
+    client.refund_donation(&pool_id, &donor_a, &token);
+
+    let expected: Vec<(Address, Vec<Val>, Val)> = soroban_sdk::vec![
+        &env,
+        (
+            client.address.clone(),
+            soroban_sdk::vec![&env, DONATION_REFUND.into_val(&env), pool_id.into_val(&env)],
+            (donor_a.clone(), 100_000i128, 1u32).into_val(&env),
+        )
+    ];
+    assert_eq!(env.events().all().filter_by_contract(&client.address), expected);
+}
+
+/// Every entry `refund_donation` writes keeps a live TTL: after a refund and a
+/// long ledger advance the donor count and contribution are still readable.
+#[test]
+fn test_refund_extends_ttl_of_entries_it_writes() {
+    let env = Env::default();
+    let (client, pool_id, token) = setup(&env);
+    let donor_a = funded_donor(&env, &token, 1_000_000);
+    let donor_b = funded_donor(&env, &token, 1_000_000);
+
+    client.donate_with_token(&pool_id, &donor_a, &token, &100_000i128);
+    client.donate_with_token(&pool_id, &donor_b, &token, &100_000i128);
+
+    env.ledger().set_sequence_number(PAST_GRACE);
+    client.refund_donation(&pool_id, &donor_a, &token);
+
+    // Move beyond the default test-env minimum TTL but inside the extension
+    // applied by the refund.
+    crate::test_support::advance_ledger(&env, PERSISTENT_TTL_THRESHOLD + 1);
+
+    assert_eq!(client.get_donor_count(&pool_id), 1);
+    assert_eq!(client.get_contribution(&pool_id, &donor_a), 0i128);
+    assert_eq!(client.get_contribution(&pool_id, &donor_b), 100_000i128);
 }

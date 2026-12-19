@@ -41,7 +41,7 @@ export class StatsService {
         Array<{ asset: string; amount: string }>
       >(
         `SELECT asset, SUM(amount::numeric)::text AS amount
-         FROM donations GROUP BY asset ORDER BY asset`,
+         FROM donations WHERE refunded = false GROUP BY asset ORDER BY asset`,
       );
       const poolCounts = await manager.query<
         Array<{ status: string; count: string }>
@@ -49,7 +49,8 @@ export class StatsService {
         `SELECT status::text AS status, COUNT(*)::text AS count FROM pools GROUP BY status`,
       );
       const [donors] = await manager.query<Array<{ count: string }>>(
-        `SELECT COUNT(DISTINCT donor_wallet)::text AS count FROM donations`,
+        `SELECT COUNT(DISTINCT donor_wallet)::text AS count
+         FROM donations WHERE refunded = false`,
       );
 
       const countFor = (status: PoolStatus) =>

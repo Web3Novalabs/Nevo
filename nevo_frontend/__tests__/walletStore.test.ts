@@ -82,6 +82,8 @@ describe('walletStore disconnectWallet', () => {
       expect(parsed.state).not.toHaveProperty('isAuthenticated');
       expect(parsed.state).not.toHaveProperty('accessToken');
     }
+  });
+
   it('clears the selected wallet id on disconnect', async () => {
     await useWalletStore.getState().disconnectWallet();
 

@@ -9,7 +9,7 @@ fn create_pool(env: &Env, client: &ContractClient) -> (u32, Address) {
         &sponsor,
         &String::from_str(env, "Multisig Pool"),
         &String::from_str(env, "Pool description"),
-        &1_000_000u128,
+        &1_000_000i128,
         &200_000u64,
     );
     (pool_id, sponsor)
@@ -45,7 +45,7 @@ fn test_save_pool_valid_signatures_and_signers_succeeds() {
 }
 
 #[test]
-#[should_panic(expected = "required_signatures exceeds signer count")]
+#[should_panic(expected = "Error(Contract, #46)")]
 fn test_save_pool_required_signatures_greater_than_signers_fails() {
     let env = Env::default();
     env.mock_all_auths();
@@ -65,7 +65,7 @@ fn test_save_pool_required_signatures_greater_than_signers_fails() {
 }
 
 #[test]
-#[should_panic(expected = "Zero required_signatures")]
+#[should_panic(expected = "Error(Contract, #45)")]
 fn test_save_pool_zero_required_signatures_fails() {
     let env = Env::default();
     env.mock_all_auths();
@@ -85,7 +85,7 @@ fn test_save_pool_zero_required_signatures_fails() {
 }
 
 #[test]
-#[should_panic(expected = "Empty signers list")]
+#[should_panic(expected = "Error(Contract, #44)")]
 fn test_save_pool_empty_signers_fails() {
     let env = Env::default();
     env.mock_all_auths();
@@ -105,7 +105,7 @@ fn test_save_pool_empty_signers_fails() {
 }
 
 #[test]
-#[should_panic(expected = "Mismatched multi-signature parameters")]
+#[should_panic(expected = "Error(Contract, #47)")]
 fn test_save_pool_mismatched_signers_fail() {
     let env = Env::default();
     env.mock_all_auths();

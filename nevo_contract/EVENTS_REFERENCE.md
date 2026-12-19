@@ -19,6 +19,7 @@ This document provides a quick reference for all events emitted by the Nevo smar
 | Pool Saved | `pool_saved` | Emitted when pool metadata/multi-sig config is updated via `save_pool` |
 | Pool School Linked | `schl_lnkd` | Emitted when a school is linked to a pool via `create_pool_for_school` |
 | Funds Withdrawn | `funds_wdwn` | Emitted when unallocated surplus funds are withdrawn via `withdraw_unallocated_funds` |
+| Donation Refunded | `don_refnd` | Emitted when a donor is refunded in full after a pool's refund window opens |
 
 ---
 
@@ -225,6 +226,12 @@ for event in env.events().all() {
 
 **Topics**:
 - `[0]`: Event symbol (`pool_saved`)
+### 6. DONATION_REFUND
+
+**Emitted by**: `refund_donation()`
+
+**Topics**:
+- `[0]`: Event symbol (`don_refnd`)
 - `[1]`: Pool ID (u32)
 
 **Data**:
@@ -312,6 +319,29 @@ for event in env.events().all() {
     if event.topics[0] == symbol_short!("funds_wdwn") {
         let pool_id: u32 = event.topics[1];
         let (sponsor, surplus, remaining): (Address, i128, i128) = event.data;
+    donor: Address,        // Donor who was refunded
+    amount: i128,          // Amount refunded (the donor's whole contribution)
+    donor_count: u32       // Current donor count after this refund (issue #1809)
+)
+```
+
+`donor_count` is the same value `get_donor_count(pool_id)` returns immediately
+after the refund: the number of donors that still have funds in the pool. It is
+never an unsigned underflow, because a refund only succeeds for a donor who is
+counted. Use `get_lifetime_donor_count(pool_id)` for the number of distinct
+donors who ever contributed.
+
+Earlier versions emitted only `(donor, amount)`. Consumers that read the first
+two fields positionally keep working; the third field is additive.
+
+**Privacy**: Public (donor address visible)
+
+**Example Usage**:
+```rust
+for event in env.events().all() {
+    if event.topics[0] == symbol_short!("don_refnd") {
+        let (donor, amount, donor_count): (Address, i128, u32) = event.data;
+        // Process refund...
     }
 }
 ```
@@ -455,6 +485,7 @@ fn test_event_emission() {
 |---------|------|---------|
 | 1.0.0 | May 29, 2026 | Initial event system implementation |
 | 1.1.0 | — | Issue #1670: added `pool_tok`, `pool_saved`, `schl_lnkd`, `funds_wdwn` events for previously un-instrumented state-changing operations |
+| 1.1.0 | — | Documented `don_refnd`; it now carries the updated donor count as a third field (issue #1809). |
 
 ---
 

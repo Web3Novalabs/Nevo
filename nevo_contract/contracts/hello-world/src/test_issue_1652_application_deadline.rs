@@ -21,15 +21,14 @@ fn setup_pool(env: &Env) -> (Address, Address, Address, u32) {
     // the future" validation passes.
     env.ledger().set_timestamp(1_000);
 
-    let contract_id = env.register_contract(None, Contract);
+    let contract_id = env.register(Contract, ());
     let client = ContractClient::new(env, &contract_id);
     let admin = Address::generate(env);
     let school = Address::generate(env);
     let student = Address::generate(env);
 
-    // `initialize` sets the admin; school registration links a pool to the school.
-    client.initialize(&admin);
-    client.register_school(&school, &String::from_str(env, "Test School"));
+    client.set_admin(&admin);
+    client.register_school(&school, &soroban_sdk::BytesN::from_array(env, &[1u8; 32]));
 
     let pool_id = client.create_pool(
         &school,
@@ -43,11 +42,15 @@ fn setup_pool(env: &Env) -> (Address, Address, Address, u32) {
 }
 
 fn apply(client: &ContractClient, pool_id: u32, student: &Address) -> Result<(), soroban_sdk::Error> {
-    client.try_apply_to_pool(
+    match client.try_apply_to_pool(
         &pool_id,
         student,
         &String::from_str(&client.env, "application data"),
-    )
+    ) {
+        Ok(Ok(())) => Ok(()),
+        Err(Ok(e)) => Err(e),
+        other => panic!("unexpected result: {:?}", other),
+    }
 }
 
 #[test]

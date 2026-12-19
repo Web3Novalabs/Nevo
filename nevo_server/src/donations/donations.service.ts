@@ -1,7 +1,9 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { QueryFailedError, Repository } from 'typeorm';
+import { DataSource, QueryFailedError, Repository } from 'typeorm';
 import { Donation } from './donation.entity.js';
+import { Refund } from './refund.entity.js';
+import { Pool } from '../pools/pool.entity.js';
 
 export enum DonationSortBy {
   newest = 'newest',
@@ -20,7 +22,10 @@ export class DonationsService {
   constructor(
     @InjectRepository(Donation)
     private readonly donationRepo: Repository<Donation>,
+    private readonly dataSource: DataSource,
   ) {}
+
+  private readonly logger = new Logger(DonationsService.name);
 
   /**
    * Lists the donations recorded against a single pool.
@@ -97,30 +102,74 @@ export class DonationsService {
   }
 
   /**
-   * Finds the donation a refund event refers to.
-   * @param txHash The hash of the original donation transaction.
-   * @returns The matching donation, or `null` when none is recorded.
+   * Records a `don_refnd` event atomically: inserts the refund, marks every
+   * unrefunded donation by that donor to the pool as refunded, and decrements
+   * the pool's raised total exactly once. Replaying the same refund tx is a
+   * no-op. A mismatch between the marked donations and the event amount is
+   * logged and stored as `reconciliationDrift`.
+   * @returns `true` when the refund was applied, `false` for a replay.
    */
-  async findByTxHash(txHash: string): Promise<Donation | null> {
-    return this.donationRepo.findOneBy({ txHash });
-  }
+  async recordRefund(data: {
+    poolId: string;
+    donorWallet: string;
+    amount: string;
+    txHash: string;
+  }): Promise<boolean> {
+    return this.dataSource.transaction(async (manager) => {
+      const inserted = await manager
+        .createQueryBuilder()
+        .insert()
+        .into(Refund)
+        .values({
+          poolId: data.poolId,
+          donorWallet: data.donorWallet,
+          amount: data.amount,
+          refundTxHash: data.txHash,
+        })
+        .orIgnore()
+        .returning('id')
+        .execute();
+      if (inserted.raw.length === 0) {
+        return false;
+      }
+      const refundId = (inserted.raw as { id: string }[])[0].id;
 
-  /**
-   * Marks a donation as refunded. Idempotent: refunding an already refunded
-   * donation is a no-op and returns the existing record.
-   * @param txHash The hash of the original donation transaction.
-   * @returns The updated donation, or `null` when no donation is recorded.
-   */
-  async markRefunded(txHash: string): Promise<Donation | null> {
-    const donation = await this.findByTxHash(txHash);
-    if (!donation) {
-      return null;
-    }
-    if (donation.refunded) {
-      return donation;
-    }
-    donation.refunded = true;
-    return this.donationRepo.save(donation);
+      const donations = await manager.find(Donation, {
+        where: {
+          poolId: data.poolId,
+          donorWallet: data.donorWallet,
+          refunded: false,
+        },
+        lock: { mode: 'pessimistic_write' },
+      });
+      const now = new Date();
+      let marked = 0n;
+      for (const donation of donations) {
+        marked += BigInt(donation.amount);
+        donation.refunded = true;
+        donation.refundedAt = now;
+        donation.refundTxHash = data.txHash;
+      }
+      await manager.save(donations);
+
+      const drift = BigInt(data.amount) - marked;
+      if (drift !== 0n) {
+        this.logger.warn(
+          `Refund drift for pool ${data.poolId} donor ${data.donorWallet}: event=${data.amount} marked=${marked} (tx ${data.txHash})`,
+        );
+        await manager.update(Refund, refundId, {
+          reconciliationDrift: drift.toString(),
+        });
+      }
+
+      await manager
+        .createQueryBuilder()
+        .update(Pool)
+        .set({ raised: () => `GREATEST("raised" - ${BigInt(data.amount)}, 0)` })
+        .where('contract_pool_id = :id', { id: data.poolId })
+        .execute();
+      return true;
+    });
   }
 
   /**
