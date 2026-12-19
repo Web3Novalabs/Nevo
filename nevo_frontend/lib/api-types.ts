@@ -62,12 +62,6 @@ export interface TransactionListParams {
   search?: string;
 }
 
-export interface PaginatedResponse<T> {
-  data: T[];
-  total: number;
-  page: number;
-  limit: number;
-}
 
 export type PaginatedTransactionsResponse = PaginatedResponse<ApiTransaction>;
 /** The HTTP methods available on a given route. */
@@ -110,9 +104,7 @@ export type ResponseBody<
  * Derived from the generated `Pool` schema. Falls back to a structural
  * definition if the schema name differs, so imports keep working.
  */
-export type ApiPool = "Pool" extends keyof Schemas
-  ? Schemas["Pool"]
-  : {
+export type ApiPool = {
       id: string;
       contractPoolId: string;
       title: string;
@@ -134,9 +126,7 @@ export type ApiPool = "Pool" extends keyof Schemas
  * `status` is constrained to the contract's `ApplicationStatus` union so
  * consumers can't compare against arbitrary strings.
  */
-export type ApiApplication = "Application" extends keyof Schemas
-  ? Omit<Schemas["Application"], "status"> & { status: ApplicationStatus }
-  : {
+export type ApiApplication = {
       id: string;
       poolId: string;
       applicantWallet: string;
@@ -149,9 +139,7 @@ export type ApiApplication = "Application" extends keyof Schemas
  *
  * Derived from the generated `Donation` schema.
  */
-export type ApiDonation = "Donation" extends keyof Schemas
-  ? Schemas["Donation"]
-  : {
+export type ApiDonation = {
       id: string;
       txHash: string;
       poolId: string;
@@ -167,9 +155,7 @@ export type ApiDonation = "Donation" extends keyof Schemas
  *
  * Derived from the generated `User` schema.
  */
-export type ApiUser = "User" extends keyof Schemas
-  ? Schemas["User"]
-  : {
+export type ApiUser = {
       id: string;
       publicKey: string;
       displayName: string | null;
@@ -182,9 +168,7 @@ export type ApiUser = "User" extends keyof Schemas
  * Derived from the generated `PaginatedResponse` schema when available;
  * otherwise a generic structural definition parameterised by the item type.
  */
-export type PaginatedResponse<T> = "PaginatedResponse" extends keyof Schemas
-  ? Omit<Schemas["PaginatedResponse"], "data"> & { data: T[] }
-  : {
+export type PaginatedResponse<T> = {
       data: T[];
       total: number;
       page: number;

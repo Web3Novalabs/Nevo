@@ -8,23 +8,20 @@ import { EmptyState } from '@/components/EmptyState';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { WalletAddress } from '@/components/WalletAddress';
 import { CopyButton } from '@/components/CopyButton';
-import { useNotificationCenter } from '@/components/NotificationCenter';
+import { toast } from '@/components/Toast';
 import { usePoolsStore } from '@/src/store/poolsStore';
 import type { Pool } from '@/src/store/poolsStore';
 import { useWalletStore } from '@/src/store/walletStore';
-import { closePool, submitSignedXdr, withdrawPool } from '@/lib/api-client';
 import { signTransaction } from '@/lib/stellar';
-import { NETWORK_PASSPHRASE } from '@/lib/env';
 import {
   closePool,
   submitSignedXdr,
   withdrawPool,
-  getPoolComments,
+  fetchPoolComments,
   createPoolComment,
   updatePoolComment,
   deletePoolComment,
 } from '@/lib/api-client';
-import { signTransaction } from '@stellar/freighter-api';
 
 // Testnet XLM native contract address (same as api-client)
 const TESTNET_XLM_CONTRACT =
@@ -99,11 +96,9 @@ function PoolDetailPageContent() {
   const [contributors, setContributors] = useState<Contributor[]>([]);
   const [comments, setComments] = useState<Comment[]>([]);
   const [commentsLoading, setCommentsLoading] = useState(true);
-  const [commentsLoading, setCommentsLoading] = useState(false);
   const [donateOpen, setDonateOpen] = useState(false);
   const [isClosing, setIsClosing] = useState(false);
   const [withdrawStep, setWithdrawStep] = useState<WithdrawStep>('idle');
-  const { notify } = useNotificationCenter();
 
   const handleWithdraw = async () => {
     if (!pool || !publicKey) return;
@@ -112,24 +107,18 @@ function PoolDetailPageContent() {
       const { unsignedXdr } = await withdrawPool(pool.id);
 
       setWithdrawStep('signing');
-      const signedTxXdr = await signTransaction(unsignedXdr, {
-        networkPassphrase: NETWORK_PASSPHRASE,
-      });
+      const signedTxXdr = await signTransaction(unsignedXdr);
 
       setWithdrawStep('submitting');
       await submitSignedXdr(signedTxXdr);
-      notify({ type: 'success', title: 'Withdrawal successful' });
+      toast('Withdrawal successful', 'success');
 
       // TODO(#1736): poll RPC getTransaction(hash) until SUCCESS/FAILED before refresh
       setContributors([]);
       await fetchPool(Number(pool.id));
     } catch (err: unknown) {
       const error = err as Error;
-      notify({
-        type: 'error',
-        title: 'Failed to withdraw funds',
-        message: error.message,
-      });
+      toast(`Failed to withdraw funds: ${error.message}`, 'error');
       console.error(error);
     } finally {
       setWithdrawStep('idle');
@@ -155,20 +144,14 @@ function PoolDetailPageContent() {
       setIsClosing(true);
       const { unsignedXdr } = await closePool(pool.id);
 
-      const signedTxXdr = await signTransaction(unsignedXdr, {
-        networkPassphrase: NETWORK_PASSPHRASE,
-      });
+      const signedTxXdr = await signTransaction(unsignedXdr);
 
       await submitSignedXdr(signedTxXdr);
-      notify({ type: 'success', title: 'Pool closed successfully' });
+      toast('Pool closed successfully', 'success');
 
       await fetchPool(Number(pool.id));
     } catch (err: unknown) {
-      notify({
-        type: 'error',
-        title: 'Failed to close pool',
-        message: parseApiError(err),
-      });
+      toast(`Failed to close pool: ${parseApiError(err)}`, 'error');
       console.error(err);
     } finally {
       setIsClosing(false);
@@ -198,11 +181,9 @@ function PoolDetailPageContent() {
     const loadComments = async () => {
       setCommentsLoading(true);
       try {
-        const data = await getPoolComments(id);
-        if (!cancelled) setComments(data);
-        const { comments: raw } = await getPoolComments(id);
+        const raw = await fetchPoolComments(id);
         if (!cancelled) {
-          setComments(mapApiComments(raw as ApiComment[]));
+          setComments(mapApiComments(raw as unknown as ApiComment[]));
         }
       } catch (err) {
         if (!cancelled) {
@@ -739,19 +720,13 @@ function CommentsSection({
     setComments((prev) => [newComment, ...prev]);
     try {
       const saved = await createPoolComment(poolId, { text });
+      const mapped = mapApiComment(saved as unknown as ApiComment);
       setComments((prev) =>
-        prev.map((c) => (c.id === optimisticId ? { ...saved, replies: [] } : c))
+        prev.map((c) => (c.id === optimisticId ? mapped : c))
       );
     } catch (err) {
       console.error(err);
       setComments((prev) => prev.filter((c) => c.id !== optimisticId));
-      toast('Failed to post comment', 'error');
-    try {
-      const { comment } = await createPoolComment(poolId, { text });
-      const mapped = mapApiComment(comment as ApiComment);
-      setComments((prev) => [mapped, ...prev]);
-    } catch (err) {
-      console.error(err);
       toast(parseApiError(err), 'error');
     }
   }
@@ -775,27 +750,28 @@ function CommentsSection({
     );
     try {
       const saved = await createPoolComment(poolId, { text, parentId });
+      const mapped = mapApiComment(saved as unknown as ApiComment);
       setComments((prev) =>
         prev.map((c) =>
           c.id === parentId
             ? {
                 ...c,
                 replies: c.replies.map((r) =>
-                  r.id === optimisticId ? { ...saved, replies: [] } : r
+                  r.id === optimisticId ? mapped : r
                 ),
               }
-    try {
-      const { comment } = await createPoolComment(poolId, { text, parentId });
-      const mapped = mapApiComment(comment as ApiComment);
-      setComments((prev) =>
-        prev.map((c) =>
-          c.id === parentId
-            ? { ...c, replies: [...c.replies, mapped] }
             : c
         )
       );
     } catch (err) {
       console.error(err);
+      setComments((prev) =>
+        prev.map((c) =>
+          c.id === parentId
+            ? { ...c, replies: c.replies.filter((r) => r.id !== optimisticId) }
+            : c
+        )
+      );
       toast(parseApiError(err), 'error');
     }
   }
@@ -826,37 +802,13 @@ function CommentsSection({
       setComments((prev) =>
         prev.map((c) => (c.id === id ? { ...c, text, updatedAt } : c))
       );
-    try {
-      const { comment } = await updatePoolComment(poolId, id, { text });
-      const updatedAt = (comment as ApiComment).updatedAt ?? new Date().toISOString();
-      if (isReply && parentId) {
-        setComments((prev) =>
-          prev.map((c) =>
-            c.id === parentId
-              ? {
-                  ...c,
-                  replies: c.replies.map((r) =>
-                    r.id === id ? { ...r, text, updatedAt } : r
-                  ),
-                }
-              : c
-          )
-        );
-      } else {
-        setComments((prev) =>
-          prev.map((c) => (c.id === id ? { ...c, text, updatedAt } : c))
-        );
-      }
-    } catch (err) {
-      console.error(err);
-      toast(parseApiError(err), 'error');
     }
     try {
       await updatePoolComment(poolId, id, { text });
     } catch (err) {
       console.error(err);
       setComments(previous);
-      toast('Failed to update comment', 'error');
+      toast(parseApiError(err), 'error');
     }
   }
 
@@ -877,29 +829,13 @@ function CommentsSection({
       );
     } else {
       setComments((prev) => prev.filter((c) => c.id !== id));
-    try {
-      await deletePoolComment(poolId, id);
-      if (isReply && parentId) {
-        setComments((prev) =>
-          prev.map((c) =>
-            c.id === parentId
-              ? { ...c, replies: c.replies.filter((r) => r.id !== id) }
-              : c
-          )
-        );
-      } else {
-        setComments((prev) => prev.filter((c) => c.id !== id));
-      }
-    } catch (err) {
-      console.error(err);
-      toast(parseApiError(err), 'error');
     }
     try {
       await deletePoolComment(poolId, id);
     } catch (err) {
       console.error(err);
       setComments(previous);
-      toast('Failed to delete comment', 'error');
+      toast(parseApiError(err), 'error');
     }
   }
 
@@ -1109,8 +1045,6 @@ function CommentItem({
       {isEditing ? (
         <div className="mt-2">
           <CommentForm
-            onSubmit={(text) => {
-              void onEdit(text);
             onSubmit={async (text) => {
               await onEdit(text);
               setIsEditing(false);
@@ -1141,8 +1075,6 @@ function CommentItem({
           {showReplyForm && (
             <div className="mt-3">
               <CommentForm
-                onSubmit={(text) => {
-                  void onReply(text);
                 onSubmit={async (text) => {
                   await onReply(text);
                   setShowReplyForm(false);
