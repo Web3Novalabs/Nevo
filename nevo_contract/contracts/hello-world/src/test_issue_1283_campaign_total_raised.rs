@@ -24,13 +24,13 @@ fn test_get_total_raised_new_campaign_returns_zero() {
         &creator,
         &String::from_str(&env, "Brand New Campaign"),
         &String::from_str(&env, "No donations yet"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &200_000u64,
     );
 
     assert_eq!(
         client.get_total_raised(&campaign_id),
-        0u128,
+        0i128,
         "A freshly created campaign must report zero total raised"
     );
 }
@@ -44,13 +44,13 @@ fn test_get_total_raised_single_donation_updates_total() {
 
     let creator = Address::generate(&env);
     let donor = Address::generate(&env);
-    let donation_amount = 250_000_000u128;
+    let donation_amount = 250_000_000i128;
 
     let campaign_id = client.create_pool(
         &creator,
         &String::from_str(&env, "Single Donor Campaign"),
         &String::from_str(&env, "One contribution"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &200_000u64,
     );
 
@@ -71,16 +71,16 @@ fn test_get_total_raised_multiple_donations_sum_correctly() {
     let client = ContractClient::new(&env, &contract_id);
 
     let creator = Address::generate(&env);
-    let amount_1 = 100_000_000u128;
-    let amount_2 = 200_000_000u128;
-    let amount_3 = 50_000_000u128;
+    let amount_1 = 100_000_000i128;
+    let amount_2 = 200_000_000i128;
+    let amount_3 = 50_000_000i128;
     let expected_total = amount_1 + amount_2 + amount_3;
 
     let campaign_id = client.create_pool(
         &creator,
         &String::from_str(&env, "Multi-Donor Campaign"),
         &String::from_str(&env, "Three contributors"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &200_000u64,
     );
 
@@ -103,14 +103,14 @@ fn test_get_total_raised_matches_campaign_balance() {
     let client = ContractClient::new(&env, &contract_id);
 
     let creator = Address::generate(&env);
-    let donation_a = 300_000_000u128;
-    let donation_b = 700_000_000u128;
+    let donation_a = 300_000_000i128;
+    let donation_b = 700_000_000i128;
 
     let campaign_id = client.create_pool(
         &creator,
         &String::from_str(&env, "Balance Check Campaign"),
         &String::from_str(&env, "Verifying internal consistency"),
-        &2_000_000_000u128,
+        &2_000_000_000i128,
         &200_000u64,
     );
 

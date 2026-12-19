@@ -293,12 +293,22 @@ fn test_goal_reaching_donation_payload_matches_completed_pool() {
 
     s.client.donate(&s.pool_id, &donor, &GOAL);
 
-    assert_single_event(
+    // Issue #1811: the Active -> Completed transition emits `pool_stat`
+    // (before the donation event, as the state change runs first).
+    let expected: Vec<(Address, Vec<Val>, Val)> = soroban_sdk::vec![
         &env,
-        &s.contract_id,
-        soroban_sdk::vec![&env, DONATION_MADE.into_val(&env), s.pool_id.into_val(&env)],
-        (donor.clone(), GOAL, GOAL).into_val(&env),
-    );
+        (
+            s.contract_id.clone(),
+            soroban_sdk::vec![&env, POOL_STATE_SET.into_val(&env), s.pool_id.into_val(&env)],
+            (PoolState::Active, PoolState::Completed).into_val(&env),
+        ),
+        (
+            s.contract_id.clone(),
+            soroban_sdk::vec![&env, DONATION_MADE.into_val(&env), s.pool_id.into_val(&env)],
+            (donor.clone(), GOAL, GOAL).into_val(&env),
+        ),
+    ];
+    assert_eq!(env.events().all().filter_by_contract(&s.contract_id), expected);
     assert_eq!(s.client.get_total_raised(&s.pool_id), GOAL);
     assert_eq!(s.client.get_pool_state(&s.pool_id), PoolState::Completed);
 }
@@ -395,7 +405,6 @@ fn test_single_actions_emit_exactly_one_event() {
         .apply_to_pool(&s.pool_id, &student, &String::from_str(&env, "application"));
     assert_eq!(event_count(&env, &s.contract_id), 1, "apply_to_pool");
 
-    // approve_application delegates to set_application_status.
     s.client
         .approve_application(&s.pool_id, &s.school, &student, &true);
     assert_eq!(event_count(&env, &s.contract_id), 1, "approve_application");

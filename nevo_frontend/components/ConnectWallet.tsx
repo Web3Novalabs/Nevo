@@ -4,7 +4,8 @@ import { useEffect, useRef, useState } from 'react';
 import { useWalletStore } from '@/src/store/walletStore';
 import { Spinner } from '@/components/Spinner';
 import {
-  SUPPORTED_WALLETS,
+  SUPPORTED_WALLET_IDS,
+  WALLET_LABELS,
   isWalletAvailable,
   type WalletId,
 } from '@/app/stellar-wallets-kit';
@@ -35,8 +36,8 @@ export default function ConnectWallet() {
 
   useEffect(() => {
     const results = {} as Record<WalletId, boolean>;
-    for (const wallet of SUPPORTED_WALLETS) {
-      results[wallet.id] = isWalletAvailable(wallet.id);
+    for (const id of SUPPORTED_WALLET_IDS) {
+      results[id] = isWalletAvailable();
     }
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setAvailability(results);
@@ -167,7 +168,8 @@ export default function ConnectWallet() {
                 </button>
               </div>
               <ul className="space-y-2">
-                {SUPPORTED_WALLETS.map((wallet) => {
+                {SUPPORTED_WALLET_IDS.map((walletId) => {
+                  const wallet = { id: walletId, name: WALLET_LABELS[walletId] };
                   const installed = availability[wallet.id];
                   return (
                     <li key={wallet.id}>

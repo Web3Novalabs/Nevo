@@ -5,8 +5,11 @@ import {
   connect,
   disconnect,
   signWithWallet,
+  selectWallet,
+  getSelectedWalletId,
 } from '@/app/stellar-wallets-kit';
-import { clearAuth, getStoredAccessToken, setStoredAccessToken } from '@/lib/jwt-storage';
+import type { WalletId } from '@/app/stellar-wallets-kit';
+import { clearAuth, clearToken, getToken, setToken } from '@/lib/jwt-storage';
 import { getAccountBalances, AccountBalances } from '@/lib/stellar';
 import { fetchAuthChallenge, verifyAuthSignature } from '@/lib/api-client';
 
@@ -56,7 +59,7 @@ interface WalletState {
   isAuthenticated: boolean;
   /** True when the session ended because the token expired (prompt re-auth). */
   reauthRequired: boolean;
-  connectWallet: (onSuccess?: () => void) => Promise<void>;
+  connectWallet: (walletId?: WalletId, onSuccess?: () => void) => Promise<void>;
   disconnectWallet: () => Promise<void>;
   refreshBalances: () => Promise<void>;
   initialize: () => Promise<void>;
@@ -66,7 +69,6 @@ interface WalletState {
   /** Dismiss the re-auth prompt without re-authenticating. */
   dismissReauth: () => void;
 }
-=======
 
 export const useWalletStore = create<WalletState>()(
   persist(
@@ -80,11 +82,9 @@ export const useWalletStore = create<WalletState>()(
       reauthRequired: false,
 
       initialize: async () => {
-        const { selectedWalletId } = get();
-        const key = await getPublicKey(selectedWalletId ?? undefined);
+        const key = await getPublicKey();
         if (key) {
           const balances = await getAccountBalances(key);
-          const accessToken = getStoredAccessToken();
           const accessToken = get().accessToken ?? getToken();
           const valid = isTokenValid(accessToken);
           if (valid && accessToken) {
@@ -107,28 +107,24 @@ export const useWalletStore = create<WalletState>()(
         }
       },
 
-      connectWallet: async (onSuccess) => {
-        await connect(async (walletId) => {
-          const key = await getPublicKey(walletId);
+      connectWallet: async (walletId, onSuccess) => {
+        if (walletId) selectWallet(walletId);
+        await connect(async () => {
+          const key = await getPublicKey();
           if (key) {
             const balances = await getAccountBalances(key);
             const { nonce } = await fetchAuthChallenge(key);
-            const signature = await signWithWallet(nonce, walletId);
+            const signature = await signWithWallet(nonce);
             const { accessToken } = await verifyAuthSignature(
               key,
               nonce,
               signature
             );
-            setStoredAccessToken(accessToken);
             set({
               publicKey: key,
               balances,
-              accessToken,
-              isAuthenticated: !!getStoredAccessToken(),
-              selectedWalletId: walletId ?? get().selectedWalletId,
-              isAuthenticated: true,
+              selectedWalletId: getSelectedWalletId() ?? get().selectedWalletId,
             });
-            set({ publicKey: key, balances });
             get().setAccessToken(accessToken);
             onSuccess?.();
           }
@@ -157,10 +153,6 @@ export const useWalletStore = create<WalletState>()(
       },
 
       setAccessToken: (token: string) => {
-        setStoredAccessToken(token);
-        set({
-          accessToken: token,
-          isAuthenticated: !!get().publicKey && !!getStoredAccessToken(),
         clearLogoutTimer();
         const exp = getTokenExpiry(token);
         const valid = isTokenValid(token);

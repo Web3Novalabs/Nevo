@@ -64,7 +64,7 @@ fn seed_application(
 
 /// A pool with `collected` donated and the same amount of `token` held by the
 /// contract. Returns (client, contract_id, pool_id, sponsor, token).
-fn funded_pool(env: &Env, collected: u128) -> (ContractClient<'_>, Address, u32, Address, Address) {
+fn funded_pool(env: &Env, collected: i128) -> (ContractClient<'_>, Address, u32, Address, Address) {
     env.mock_all_auths();
     let contract_id = env.register(Contract, ());
     let client = ContractClient::new(env, &contract_id);
@@ -74,7 +74,7 @@ fn funded_pool(env: &Env, collected: u128) -> (ContractClient<'_>, Address, u32,
         &sponsor,
         &String::from_str(env, "Unallocated Funds"),
         &String::from_str(env, "Tests for withdraw_unallocated_funds"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &200_000u64,
     );
     client.donate(&pool_id, &sponsor, &collected);
@@ -102,7 +102,7 @@ fn test_sponsor_can_withdraw_unallocated_funds() {
         }])
         .withdraw_unallocated_funds(&pool_id, &token);
 
-    assert_eq!(client.get_pool(&pool_id).3, 0u128);
+    assert_eq!(client.get_pool(&pool_id).3, 0i128);
 }
 
 // ── (2) Unauthorized callers fail ───────────────────────────────────────────
@@ -146,7 +146,7 @@ fn test_failed_unauthorized_withdrawal_leaves_funds_untouched() {
         .try_withdraw_unallocated_funds(&pool_id, &token);
 
     assert!(result.is_err());
-    assert_eq!(client.get_pool(&pool_id).3, 100_000_000u128);
+    assert_eq!(client.get_pool(&pool_id).3, 100_000_000i128);
     assert_eq!(TokenClient::new(&env, &token).balance(&contract_id), 100_000_000i128);
     assert_eq!(TokenClient::new(&env, &token).balance(&attacker), 0i128);
 }
@@ -173,7 +173,7 @@ fn test_withdraws_only_unallocated_portion_and_transfers_it_to_sponsor() {
     // 100M collected - (60M + 10M) allocated = 30M surplus.
     assert_eq!(token_client.balance(&sponsor), 30_000_000i128, "sponsor receives the surplus");
     assert_eq!(token_client.balance(&contract_id), 70_000_000i128, "allocated funds stay in the contract");
-    assert_eq!(client.get_pool(&pool_id).3, 70_000_000u128, "collected drops by the surplus only");
+    assert_eq!(client.get_pool(&pool_id).3, 70_000_000i128, "collected drops by the surplus only");
 }
 
 // ── (5) Nothing left to withdraw ────────────────────────────────────────────

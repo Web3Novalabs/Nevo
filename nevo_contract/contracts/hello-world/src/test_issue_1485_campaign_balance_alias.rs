@@ -34,16 +34,16 @@ fn test_campaign_balance_matches_total_raised_after_donations() {
         &creator,
         &String::from_str(&env, "Alias Drift Pool"),
         &String::from_str(&env, "Pool used to compare the two balance getters"),
-        &100_000_000_000u128,
+        &100_000_000_000i128,
         &100_000u64,
     );
 
-    let native_amounts: [u128; 2] = [100_000_000u128, 250_000_000u128];
+    let native_amounts: [i128; 2] = [100_000_000i128, 250_000_000i128];
     let token_donor = Address::generate(&env);
     let token_amount: i128 = 75_000_000;
     let donation_token = create_token(&env, token_amount * 2, &token_donor);
 
-    let mut expected_total: u128 = 0;
+    let mut expected_total: i128 = 0;
 
     for amount in native_amounts {
         client.donate(&pool_id, &Address::generate(&env), &amount);
@@ -53,9 +53,9 @@ fn test_campaign_balance_matches_total_raised_after_donations() {
     // A second token-backed donation from the same donor, so the donation path
     // has to accumulate rather than overwrite.
     client.donate_with_token(&pool_id, &token_donor, &donation_token, &token_amount);
-    expected_total += token_amount as u128;
+    expected_total += token_amount as i128;
     client.donate_with_token(&pool_id, &token_donor, &donation_token, &token_amount);
-    expected_total += token_amount as u128;
+    expected_total += token_amount as i128;
 
     assert!(
         expected_total > 0,
@@ -77,7 +77,7 @@ fn test_campaign_balance_matches_total_raised_after_donations() {
     );
     assert_eq!(
         client.get_campaign_goal(&pool_id),
-        100_000_000_000u128,
+        100_000_000_000i128,
         "the goal must be unaffected by donations"
     );
 }

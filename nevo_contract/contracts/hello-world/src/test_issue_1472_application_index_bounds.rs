@@ -13,7 +13,7 @@ fn create_pool(env: &Env, client: &ContractClient<'_>) -> u32 {
         &Address::generate(env),
         &String::from_str(env, "Application Pool"),
         &String::from_str(env, "Description"),
-        &1_000_000u128,
+        &1_000_000i128,
         &200_000u64,
     )
 }

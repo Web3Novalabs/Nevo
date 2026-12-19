@@ -6,6 +6,10 @@ import { ContractModule } from '../contract/contract.module.js';
 import { DonationsModule } from '../donations/donations.module.js';
 import { SyncService } from './sync.service.js';
 import { SyncState } from './sync-state.entity.js';
+import { ProcessedEvent } from './processed-event.entity.js';
+import { IndexerDeadLetter } from './indexer-dead-letter.entity.js';
+import { IndexerAdminController } from './indexer-admin.controller.js';
+import { AdminGuard } from '../reconciliation/admin.guard.js';
 
 import { TransactionsModule } from '../transactions/transactions.module.js';
 
@@ -15,9 +19,10 @@ import { TransactionsModule } from '../transactions/transactions.module.js';
     PoolsModule,
     DonationsModule,
     TransactionsModule,
-    TypeOrmModule.forFeature([SyncState]),
+    TypeOrmModule.forFeature([SyncState, ProcessedEvent, IndexerDeadLetter]),
   ],
-  providers: [AdvisoryLockService, SyncService],
+  controllers: [IndexerAdminController],
+  providers: [AdvisoryLockService, AdminGuard, SyncService],
   exports: [SyncService],
 })
 export class SyncModule {}

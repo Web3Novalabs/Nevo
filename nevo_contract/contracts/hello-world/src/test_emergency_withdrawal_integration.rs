@@ -5,7 +5,7 @@ use soroban_sdk::{
     symbol_short,
     testutils::{Address as _, Events, Ledger},
     token::StellarAssetClient,
-    Address, Env, String, Symbol, TryIntoVal,
+    Address, Env, String, Symbol, TryFromVal, TryIntoVal,
 };
 
 fn create_token(env: &Env, amount: i128, recipient: &Address) -> Address {
@@ -36,18 +36,16 @@ fn test_emergency_withdrawal_complete_flow() {
         &creator,
         &String::from_str(&env, "Emergency Pool"),
         &String::from_str(&env, "Testing emergency withdrawal"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
     client.request_emergency_withdraw(&admin, &pool_id, &token, &withdrawal_amount);
 
-    let request_event = env.events().all().last().unwrap();
+    let request_event = crate::test_support::last_event(&env, &contract_id);
     let request_topic: Symbol = request_event.1.get(0).unwrap().try_into_val(&env).unwrap();
     let request_pool: u32 = request_event.1.get(1).unwrap().try_into_val(&env).unwrap();
-    let (event_token, event_amount, event_admin, _) = request_event.2
-        .try_into_val::<(Address, i128, Address, u64)>(&env)
-        .unwrap();
+    let (event_token, event_amount, event_admin, _) = <(Address, i128, Address, u64)>::try_from_val(&env, &request_event.2).unwrap();
     assert_eq!(request_topic, symbol_short!("emerg_req"));
     assert_eq!(request_pool, pool_id);
     assert_eq!(event_token, token);
@@ -65,11 +63,10 @@ fn test_emergency_withdrawal_complete_flow() {
 
     client.execute_emergency_withdraw(&pool_id);
 
-    let execute_event = env.events().all().last().unwrap();
+    let execute_event = crate::test_support::last_event(&env, &contract_id);
     let execute_topic: Symbol = execute_event.1.get(0).unwrap().try_into_val(&env).unwrap();
     let execute_pool: u32 = execute_event.1.get(1).unwrap().try_into_val(&env).unwrap();
-    let (executed_token, executed_amount, executed_admin) = execute_event.2
-        .try_into_val::<(Address, i128, Address)>(&env)
+    let (executed_token, executed_amount, executed_admin) = <(Address, i128, Address)>::try_from_val(&env, &execute_event.2)
         .unwrap();
     assert_eq!(execute_topic, symbol_short!("emerg_exe"));
     assert_eq!(execute_pool, pool_id);
@@ -85,7 +82,7 @@ fn test_emergency_withdrawal_complete_flow() {
 
 /// Test 2: Grace period is strictly enforced
 #[test]
-#[should_panic(expected = "Error(Contract, #21)")]
+#[should_panic(expected = "Error(Contract, #22)")]
 fn test_emergency_withdrawal_grace_period_enforced() {
     let env = Env::default();
     env.mock_all_auths();
@@ -101,7 +98,7 @@ fn test_emergency_withdrawal_grace_period_enforced() {
         &creator,
         &String::from_str(&env, "Grace Period Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
@@ -130,7 +127,7 @@ fn test_emergency_withdrawal_token_balances_correct() {
         &creator,
         &String::from_str(&env, "Balance Check Pool"),
         &String::from_str(&env, "Test balances"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
@@ -167,7 +164,7 @@ fn test_emergency_withdrawal_various_amounts() {
         &creator,
         &String::from_str(&env, "Amounts Pool"),
         &String::from_str(&env, "Test different amounts"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
@@ -199,7 +196,7 @@ fn test_emergency_withdrawal_nonzero_start_timestamp() {
         &creator,
         &String::from_str(&env, "NonZero Start Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
@@ -235,14 +232,14 @@ fn test_emergency_withdrawal_multiple_pools_independent() {
         &creator,
         &String::from_str(&env, "Pool 1"),
         &String::from_str(&env, "First"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
     let pool2 = client.create_pool(
         &creator,
         &String::from_str(&env, "Pool 2"),
         &String::from_str(&env, "Second"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
