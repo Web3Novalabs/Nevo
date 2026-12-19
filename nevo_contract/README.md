@@ -246,6 +246,19 @@ Sets the platform administrator address.
 - **Authorization**: Requires admin address to sign
 - **Events**: Emits `ADMIN_SET` event
 
+#### `pause(env, admin)` / `unpause(env, admin)`
+Stops or resumes the whole contract (circuit breaker). While paused, every
+state-changing function fails with `ContractPaused`, except the ones needed for
+recovery: `unpause`, `upgrade`, `request_emergency_withdraw` and
+`execute_emergency_withdraw`. Getters keep working. `set_admin` is blocked too,
+so unpause first to change the admin.
+- **Authorization**: Requires the stored admin to sign
+- **Errors**: `AdminNotSet`, `UnauthorizedAdmin`, `ContractPaused` (already paused), `ContractNotPaused`
+- **Events**: Emits `paused` / `unpaused` with the admin address
+
+#### `is_paused(env) -> bool`
+Returns whether the whole contract is paused. This is separate from a pool's own `Paused` state.
+
 #### `register_school(env, admin, school)`
 Registers a school for pool linkage and application approvals.
 - **Authorization**: Requires admin to sign
@@ -459,6 +472,8 @@ The contract emits events for all state-changing operations, enabling real-time 
 | Pool State Set | `pool_stat` | (state changes) |
 | School Registered | `schl_reg` | `register_school()` |
 | Admin Set | `admin_set` | `set_admin()` |
+| Contract Paused | `paused` | `pause()` |
+| Contract Unpaused | `unpaused` | `unpause()` |
 | Fee Updated | `fee_upd` | (fee updates) |
 
 For detailed event documentation, see [EVENTS_REFERENCE.md](./EVENTS_REFERENCE.md).
