@@ -100,21 +100,11 @@ export class ContractService {
       creator,
       this.client.create_pool({
         creator,
-        goal: BigInt(goal),
-        token,
         title,
         description,
+        goal: this.parseAmount(goal),
+        application_deadline: BigInt(applicationDeadline),
       }),
-      this.contract.call(
-        'create_pool',
-        nativeToScVal(creator, { type: 'address' }),
-        nativeToScVal(this.parseAmount(goal), { type: 'i128' }),
-        nativeToScVal(token, { type: 'address' }),
-        nativeToScVal(title, { type: 'string' }),
-        nativeToScVal(description, { type: 'string' }),
-        nativeToScVal(BigInt(goal), { type: 'u128' }),
-        nativeToScVal(BigInt(applicationDeadline), { type: 'u64' }),
-      ),
     );
   }
 
