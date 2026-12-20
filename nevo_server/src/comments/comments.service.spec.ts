@@ -2,18 +2,26 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { Repository } from 'typeorm';
-import { CommentsService } from './comments.service';
+import {
+  CommentsService,
+  HIDDEN_COMMENT_PLACEHOLDER,
+} from './comments.service';
 import { Comment } from './comment.entity';
+import { CommentReport } from './comment-report.entity';
 import { Pool } from '../pools/pool.entity';
 
 describe('CommentsService', () => {
   let service: CommentsService;
   let commentRepo: jest.Mocked<Repository<Comment>>;
+  let reportRepo: jest.Mocked<Repository<CommentReport>>;
   let poolRepo: jest.Mocked<Repository<Pool>>;
+  let configValues: Record<string, string>;
 
   const poolId = 'pool-1';
   const creatorWallet = 'creator-wallet';
@@ -31,10 +39,12 @@ describe('CommentsService', () => {
     createdAt: new Date('2024-01-01T00:00:00Z'),
     updatedAt: new Date('2024-01-01T00:00:00Z'),
     deletedAt: null,
+    hiddenAt: null,
     ...overrides,
   });
 
   beforeEach(async () => {
+    configValues = {};
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         CommentsService,
@@ -46,17 +56,34 @@ describe('CommentsService', () => {
             findOne: jest.fn(),
             create: jest.fn(),
             save: jest.fn(),
+            createQueryBuilder: jest.fn(),
+          },
+        },
+        {
+          provide: getRepositoryToken(CommentReport),
+          useValue: {
+            findOne: jest.fn(),
+            create: jest.fn((d: Partial<CommentReport>) => d),
+            save: jest.fn((d: CommentReport) => Promise.resolve(d)),
+            count: jest.fn().mockResolvedValue(1),
           },
         },
         {
           provide: getRepositoryToken(Pool),
           useValue: { findOne: jest.fn() },
         },
+        {
+          provide: ConfigService,
+          useValue: {
+            get: jest.fn((key: string) => configValues[key]),
+          },
+        },
       ],
     }).compile();
 
     service = module.get(CommentsService);
     commentRepo = module.get(getRepositoryToken(Comment));
+    reportRepo = module.get(getRepositoryToken(CommentReport));
     poolRepo = module.get(getRepositoryToken(Pool));
   });
 
@@ -205,16 +232,14 @@ describe('CommentsService', () => {
       expect(result.text).toBe('edited');
     });
 
-    it('lets the pool creator moderate any comment', async () => {
+    it('does not allow a pool creator to rewrite a comment by someone else', async () => {
       commentRepo.findOne.mockResolvedValue(makeComment());
       poolRepo.findOne.mockResolvedValue(mockPool);
-      commentRepo.save.mockImplementation((c) => Promise.resolve(c as Comment));
 
-      const result = await service.update('c-1', creatorWallet, {
-        text: 'moderated',
-      });
-
-      expect(result.text).toBe('moderated');
+      await expect(
+        service.update('c-1', creatorWallet, { text: 'rewritten' }),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(commentRepo.save).not.toHaveBeenCalled();
     });
 
     it('forbids anyone else', async () => {
@@ -280,6 +305,139 @@ describe('CommentsService', () => {
       await expect(
         service.remove('missing', authorWallet),
       ).rejects.toBeInstanceOf(NotFoundException);
+    });
+  });
+
+  describe('hidden comment placeholders', () => {
+    it('returns hidden comments and replies as placeholders without original text or author', async () => {
+      const hiddenParent = makeComment({
+        id: 'p-1',
+        text: 'abusive text',
+        hiddenAt: new Date('2024-01-02T00:00:00Z'),
+      });
+      const hiddenReply = makeComment({
+        id: 'r-1',
+        parentId: 'p-1',
+        text: 'bad reply',
+        hiddenAt: new Date('2024-01-02T00:00:00Z'),
+      });
+      commentRepo.findAndCount.mockResolvedValue([[hiddenParent], 1]);
+      commentRepo.find.mockResolvedValue([hiddenReply]);
+
+      const result = await service.findForPool(poolId);
+
+      expect(result.data[0].text).toBe(HIDDEN_COMMENT_PLACEHOLDER);
+      expect(result.data[0].authorWallet).toBe('');
+      expect(
+        (result.data[0] as Comment & { replies: Comment[] }).replies[0].text,
+      ).toBe(HIDDEN_COMMENT_PLACEHOLDER);
+      expect(
+        (result.data[0] as Comment & { replies: Comment[] }).replies[0]
+          .authorWallet,
+      ).toBe('');
+    });
+  });
+
+  describe('reportComment', () => {
+    it('records a report and does not hide below threshold', async () => {
+      const comment = makeComment();
+      commentRepo.findOne.mockResolvedValue(comment);
+      reportRepo.findOne.mockResolvedValue(null);
+      reportRepo.count.mockResolvedValue(1);
+
+      const res = await service.reportComment(poolId, 'c-1', otherWallet, 'spam');
+
+      expect(reportRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          commentId: 'c-1',
+          reporterWallet: otherWallet,
+          reason: 'spam',
+        }),
+      );
+      expect(commentRepo.save).not.toHaveBeenCalled();
+      expect(res).toEqual({ reported: true, hidden: false, reportCount: 1 });
+    });
+
+    it('auto-hides the comment when distinct reports reach the configured threshold', async () => {
+      configValues.COMMENT_REPORT_HIDE_THRESHOLD = '2';
+      const comment = makeComment();
+      commentRepo.findOne.mockResolvedValue(comment);
+      reportRepo.findOne.mockResolvedValue(null);
+      reportRepo.count.mockResolvedValue(2);
+      commentRepo.save.mockImplementation((c) => Promise.resolve(c as Comment));
+
+      const res = await service.reportComment(poolId, 'c-1', otherWallet);
+
+      expect(commentRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'c-1', hiddenAt: expect.any(Date) }),
+      );
+      expect(res).toEqual({ reported: true, hidden: true, reportCount: 2 });
+    });
+
+    it('rejects duplicate reports from the same user with ConflictException', async () => {
+      commentRepo.findOne.mockResolvedValue(makeComment());
+      reportRepo.findOne.mockResolvedValue({ id: 'rep-1' } as CommentReport);
+
+      await expect(
+        service.reportComment(poolId, 'c-1', otherWallet),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(reportRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('throws NotFoundException when comment belongs to another pool or is missing', async () => {
+      commentRepo.findOne.mockResolvedValue(
+        makeComment({ poolId: 'other-pool' }),
+      );
+
+      await expect(
+        service.reportComment(poolId, 'c-1', otherWallet),
+      ).rejects.toBeInstanceOf(NotFoundException);
+    });
+  });
+
+  describe('admin moderation (hide / restore / listReported)', () => {
+    it('hides and restores an active comment', async () => {
+      const comment = makeComment();
+      commentRepo.findOne.mockResolvedValue(comment);
+      commentRepo.save.mockImplementation((c) => Promise.resolve(c as Comment));
+
+      const hidden = await service.hideComment('c-1');
+      expect(hidden.hiddenAt).toBeInstanceOf(Date);
+
+      const restored = await service.restoreComment('c-1');
+      expect(restored.hiddenAt).toBeNull();
+    });
+
+    it('lists reported comments with numeric report counts', async () => {
+      const getRawMany = jest.fn().mockResolvedValue([
+        {
+          id: 'c-1',
+          poolId,
+          authorWallet,
+          text: 'bad',
+          parentId: null,
+          createdAt: new Date('2024-01-01T00:00:00Z'),
+          updatedAt: new Date('2024-01-01T00:00:00Z'),
+          hiddenAt: null,
+          reportCount: '3',
+          latestReportAt: new Date('2024-01-02T00:00:00Z'),
+        },
+      ]);
+      const qb = {
+        innerJoin: jest.fn().mockReturnThis(),
+        select: jest.fn().mockReturnThis(),
+        addSelect: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        groupBy: jest.fn().mockReturnThis(),
+        orderBy: jest.fn().mockReturnThis(),
+        addOrderBy: jest.fn().mockReturnThis(),
+        getRawMany,
+      };
+      (commentRepo.createQueryBuilder as jest.Mock).mockReturnValue(qb);
+
+      const list = await service.listReportedComments();
+      expect(list).toHaveLength(1);
+      expect(list[0].reportCount).toBe(3);
     });
   });
 });

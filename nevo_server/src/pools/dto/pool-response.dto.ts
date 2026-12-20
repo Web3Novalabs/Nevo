@@ -77,3 +77,11 @@ export class WithdrawTransactionDto extends UnsignedTransactionDto {
   @ApiProperty({ description: 'On-chain pool id.' })
   poolId: string;
 }
+
+export class PoolCategoryCountDto {
+  @ApiProperty({ description: 'Normalized (lowercase, trimmed) category name.' })
+  category: string;
+
+  @ApiProperty({ type: 'integer', description: 'Number of pools in this category.' })
+  count: number;
+}

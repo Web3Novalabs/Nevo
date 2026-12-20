@@ -1,10 +1,12 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { IsNull, MoreThan, Repository } from 'typeorm';
 import { Pool, PoolStatus } from './pool.entity.js';
 import type { UpdatePoolDto } from './dto/update-pool.dto.js';
 import type { CreatePoolDto } from './dto/create-pool.dto.js';
 import { PoolSortOrder, type FilterPoolsDto } from './dto/filter-pools.dto.js';
+import type { PoolCategoryCountDto } from './dto/pool-response.dto.js';
 import { ContractService } from '../contract/contract.service.js';
 import { StellarConfig } from '../contract/stellar.config.js';
 
@@ -26,15 +28,23 @@ const MAX_TITLE_LENGTH = 255;
  */
 const toStoredText = (text = ''): string => text.replaceAll('\0', '');
 
+export const DEFAULT_CATEGORIES_CACHE_TTL_MS = 30_000;
+
 @Injectable()
 export class PoolsService {
   private deadlineSyncCursor: string | undefined;
+  private categoriesCached: {
+    value: PoolCategoryCountDto[];
+    expiresAt: number;
+  } | null = null;
+  private categoriesInflight: Promise<PoolCategoryCountDto[]> | null = null;
 
   constructor(
     @InjectRepository(Pool)
     private readonly poolRepo: Repository<Pool>,
     private readonly contractService: ContractService,
     private readonly stellar: StellarConfig,
+    @Optional() private readonly config?: ConfigService,
   ) {}
 
   /**
@@ -87,7 +97,7 @@ export class PoolsService {
     const queryBuilder = this.poolRepo.createQueryBuilder('pool');
 
     if (query.category) {
-      queryBuilder.andWhere('LOWER(pool.category) = LOWER(:category)', {
+      queryBuilder.andWhere('LOWER(TRIM(pool.category)) = LOWER(:category)', {
         category: query.category,
       });
     }
@@ -367,5 +377,52 @@ export class PoolsService {
       amount,
     );
     return { unsignedXdr, poolId: pool.contractPoolId };
+  }
+
+  async getCategories(): Promise<PoolCategoryCountDto[]> {
+    const ttl = this.categoriesTtlMs();
+    if (this.categoriesCached && this.categoriesCached.expiresAt > Date.now()) {
+      return this.categoriesCached.value;
+    }
+    this.categoriesInflight ??= this.computeCategories()
+      .then((value) => {
+        if (ttl > 0) {
+          this.categoriesCached = { value, expiresAt: Date.now() + ttl };
+        }
+        return value;
+      })
+      .finally(() => {
+        this.categoriesInflight = null;
+      });
+    return this.categoriesInflight;
+  }
+
+  private async computeCategories(): Promise<PoolCategoryCountDto[]> {
+    const rows = await this.poolRepo
+      .createQueryBuilder('pool')
+      .select('LOWER(TRIM(pool.category))', 'category')
+      .addSelect('COUNT(*)', 'count')
+      .where("TRIM(pool.category) <> ''")
+      .groupBy('LOWER(TRIM(pool.category))')
+      .orderBy('COUNT(*)', 'DESC')
+      .addOrderBy('LOWER(TRIM(pool.category))', 'ASC')
+      .getRawMany<{ category: string; count: string | number }>();
+
+    return rows.map((row) => ({
+      category: row.category,
+      count: Number(row.count),
+    }));
+  }
+
+  private categoriesTtlMs(): number {
+    const parsed = Number.parseInt(
+      this.config?.get<string>('CATEGORIES_CACHE_TTL_MS') ??
+        this.config?.get<string>('STATS_CACHE_TTL_MS') ??
+        '',
+      10,
+    );
+    return Number.isFinite(parsed) && parsed >= 0
+      ? parsed
+      : DEFAULT_CATEGORIES_CACHE_TTL_MS;
   }
 }

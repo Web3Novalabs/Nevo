@@ -231,7 +231,7 @@ describe('PoolsService', () => {
       await service.findAll({ category: 'charity' });
 
       expect(qb.andWhere).toHaveBeenCalledWith(
-        'LOWER(pool.category) = LOWER(:category)',
+        'LOWER(TRIM(pool.category)) = LOWER(:category)',
         { category: 'charity' },
       );
     });
@@ -289,7 +289,7 @@ describe('PoolsService', () => {
 
       // Category filter applied
       expect(qb.andWhere).toHaveBeenCalledWith(
-        'LOWER(pool.category) = LOWER(:category)',
+        'LOWER(TRIM(pool.category)) = LOWER(:category)',
         { category: 'environment' },
       );
       // Pagination applied
@@ -1047,6 +1047,34 @@ describe('PoolsService', () => {
         (call: [Pool]) => call[0].raised,
       );
       expect(written).toEqual(['1500', '1500']);
+    });
+  });
+
+  describe('getCategories', () => {
+    it('returns non-empty case-normalized categories sorted by count and caches the result', async () => {
+      const getRawMany = jest.fn().mockResolvedValue([
+        { category: 'healthcare', count: '3' },
+        { category: 'education', count: '1' },
+      ]);
+      const { service, repo } = await buildService(null, {
+        select: jest.fn().mockReturnThis(),
+        addSelect: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        groupBy: jest.fn().mockReturnThis(),
+        orderBy: jest.fn().mockReturnThis(),
+        getRawMany,
+      } as Partial<MockQueryBuilder>);
+
+      const first = await service.getCategories();
+      const second = await service.getCategories();
+
+      expect(first).toEqual([
+        { category: 'healthcare', count: 3 },
+        { category: 'education', count: 1 },
+      ]);
+      expect(second).toEqual(first);
+      expect(repo.createQueryBuilder).toHaveBeenCalledTimes(1);
+      expect(getRawMany).toHaveBeenCalledTimes(1);
     });
   });
 });

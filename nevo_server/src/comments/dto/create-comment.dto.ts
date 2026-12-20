@@ -6,6 +6,7 @@ import {
   IsUUID,
   Length,
   Max,
+  MaxLength,
   Min,
 } from 'class-validator';
 
@@ -43,4 +44,12 @@ export class GetCommentsDto {
   @Min(1)
   @Max(100)
   limit?: number = 20;
+}
+
+export class ReportCommentDto {
+  @IsOptional()
+  @IsString()
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @MaxLength(500)
+  reason?: string;
 }
