@@ -71,6 +71,15 @@ describeWithDatabase('StatsService (Postgres)', () => {
       totalRaised: [],
       activePools: 0,
       completedPools: 0,
+      poolsByStatus: {
+        Active: 0,
+        Paused: 0,
+        Completed: 0,
+        Cancelled: 0,
+        Disbursed: 0,
+        Closed: 0,
+      },
+      fundedPools: 0,
       uniqueDonors: 0,
     });
   });
@@ -91,6 +100,15 @@ describeWithDatabase('StatsService (Postgres)', () => {
       ],
       activePools: 2,
       completedPools: 1,
+      poolsByStatus: {
+        Active: 2,
+        Paused: 0,
+        Completed: 1,
+        Cancelled: 0,
+        Disbursed: 0,
+        Closed: 0,
+      },
+      fundedPools: 0,
       uniqueDonors: 3,
     });
   });

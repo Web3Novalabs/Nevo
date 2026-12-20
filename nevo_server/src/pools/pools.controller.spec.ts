@@ -128,6 +128,8 @@ describe('PoolsController', () => {
 // ---------------------------------------------------------------------------
 
 describe('PoolsController (create — Issue #1696)', () => {
+  const creatorFixture = 'G' + 'A'.repeat(55);
+  const differentFixture = 'G' + 'B'.repeat(55);
   let app: INestApplication;
   let poolsService: {
     findByContractId: jest.Mock;
@@ -151,7 +153,7 @@ describe('PoolsController (create — Issue #1696)', () => {
    */
   const validBody = {
     contractPoolId: '42',
-    creatorWallet: 'GCREATOR1234567890123456789012345678789012345678901234',
+    creatorWallet: creatorFixture,
     title: 'My Pool',
     description: 'A pool description',
     goal: '1000000000',
@@ -164,23 +166,6 @@ describe('PoolsController (create — Issue #1696)', () => {
     };
     contractService = {
       getPoolOnChain: jest.fn(),
-describe('PoolsController (updateMeta auth)', () => {
-  let app: INestApplication;
-  let poolsService: {
-    findByContractId: jest.Mock;
-    updateMeta: jest.Mock;
-  };
-  const jwtSecret = process.env.JWT_SECRET ?? 'dev-secret';
-  const signToken = (sub: string) =>
-    new JwtService({ secret: jwtSecret }).sign({ sub, tokenVersion: 0 });
-  const dto: UpdatePoolDto = { description: 'Updated description' };
-
-  beforeEach(async () => {
-    poolsService = {
-      findByContractId: jest
-        .fn()
-        .mockResolvedValue({ contractPoolId: '1', creatorWallet: 'GCREATOR' }),
-      updateMeta: jest.fn().mockResolvedValue({ contractPoolId: '1', ...dto }),
     };
 
     const moduleRef: TestingModule = await Test.createTestingModule({
@@ -190,7 +175,6 @@ describe('PoolsController (updateMeta auth)', () => {
         { provide: DonationsService, useValue: {} },
         { provide: ContractService, useValue: contractService },
         { provide: JwtService, useValue: {} },
-        { provide: ContractService, useValue: {} },
         {
           provide: UsersService,
           useValue: {
@@ -228,9 +212,9 @@ describe('PoolsController (updateMeta auth)', () => {
   it('returns 409 Conflict when contractPoolId is already registered', async () => {
     poolsService.findByContractId.mockResolvedValue({
       contractPoolId: '42',
-      creatorWallet: 'GCREATOR1234567890123456789012345678789012345678901234',
+      creatorWallet: creatorFixture,
     });
-    const token = signToken('GCREATOR1234567890123456789012345678789012345678901234');
+    const token = signToken(creatorFixture);
 
     await request(app.getHttpServer())
       .post('/pools')
@@ -247,7 +231,7 @@ describe('PoolsController (updateMeta auth)', () => {
   it('returns 404 when the on-chain pool does not exist', async () => {
     poolsService.findByContractId.mockResolvedValue(null);
     contractService.getPoolOnChain.mockResolvedValue(null);
-    const token = signToken('GCREATOR1234567890123456789012345678789012345678901234');
+    const token = signToken(creatorFixture);
 
     await request(app.getHttpServer())
       .post('/pools')
@@ -264,13 +248,13 @@ describe('PoolsController (updateMeta auth)', () => {
     poolsService.findByContractId.mockResolvedValue(null);
     contractService.getPoolOnChain.mockResolvedValue({
       id: 42,
-      creator: 'GCREATOR1234567890123456789012345678789012345678901234', // real owner
+      creator: creatorFixture, // real owner
       goal: 1000000000n,
       collected: 0n,
       closed: false,
     });
     // Attacker signs in as a different wallet
-    const token = signToken('GATTACKER234567890123456789012345678789012345678901');
+    const token = signToken(differentFixture);
 
     await request(app.getHttpServer())
       .post('/pools')
@@ -284,7 +268,7 @@ describe('PoolsController (updateMeta auth)', () => {
   // ── (5) Valid creation by the on-chain sponsor succeeds (201) ─────────────
 
   it('creates the pool and returns 201 when the JWT wallet matches the on-chain sponsor', async () => {
-    const sponsorWallet = 'GCREATOR1234567890123456789012345678789012345678901234';
+    const sponsorWallet = creatorFixture;
     poolsService.findByContractId.mockResolvedValue(null);
     contractService.getPoolOnChain.mockResolvedValue({
       id: 42,
@@ -318,7 +302,7 @@ describe('PoolsController (updateMeta auth)', () => {
   // ── (6) creatorWallet in the body is ignored; JWT wallet is used ──────────
 
   it('ignores a client-supplied creatorWallet and uses the JWT wallet instead', async () => {
-    const sponsorWallet = 'GCREATOR1234567890123456789012345678789012345678901234';
+    const sponsorWallet = creatorFixture;
     poolsService.findByContractId.mockResolvedValue(null);
     contractService.getPoolOnChain.mockResolvedValue({
       id: 42,
@@ -337,7 +321,7 @@ describe('PoolsController (updateMeta auth)', () => {
       .post('/pools')
       .set('Authorization', `Bearer ${token}`)
       // body supplies a different wallet — it must be ignored
-      .send({ ...validBody, creatorWallet: 'GATTACKER234567890123456789012345678789012345678901' })
+      .send({ ...validBody, creatorWallet: differentFixture })
       .expect(201);
 
     // The service must have been called with the JWT wallet, not the body wallet.
@@ -350,7 +334,7 @@ describe('PoolsController (updateMeta auth)', () => {
 
   it('returns 404 when contractPoolId is not a valid number', async () => {
     poolsService.findByContractId.mockResolvedValue(null);
-    const token = signToken('GCREATOR1234567890123456789012345678789012345678901234');
+    const token = signToken(creatorFixture);
 
     await request(app.getHttpServer())
       .post('/pools')
@@ -364,8 +348,56 @@ describe('PoolsController (updateMeta auth)', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Withdraw auth tests
+// Metadata update auth tests
 // ---------------------------------------------------------------------------
+
+describe('PoolsController (updateMeta auth)', () => {
+  let app: INestApplication;
+  let poolsService: {
+    findByContractId: jest.Mock;
+    updateMeta: jest.Mock;
+  };
+  const jwtSecret = process.env.JWT_SECRET ?? 'dev-secret';
+  const signToken = (sub: string) =>
+    new JwtService({ secret: jwtSecret }).sign({ sub, tokenVersion: 0 });
+  const dto: UpdatePoolDto = { description: 'Updated description' };
+
+  beforeEach(async () => {
+    poolsService = {
+      findByContractId: jest
+        .fn()
+        .mockResolvedValue({ contractPoolId: '1', creatorWallet: 'GCREATOR' }),
+      updateMeta: jest.fn().mockResolvedValue({ contractPoolId: '1', ...dto }),
+    };
+
+    const moduleRef: TestingModule = await Test.createTestingModule({
+      controllers: [PoolsController],
+      providers: [
+        { provide: PoolsService, useValue: poolsService },
+        { provide: DonationsService, useValue: {} },
+        { provide: ContractService, useValue: {} },
+        { provide: JwtService, useValue: {} },
+        {
+          provide: UsersService,
+          useValue: {
+            findByPublicKey: jest
+              .fn()
+              .mockImplementation((publicKey: string) =>
+                Promise.resolve({ publicKey, tokenVersion: 0 }),
+              ),
+          },
+        },
+        JwtStrategy,
+      ],
+    }).compile();
+
+    app = moduleRef.createNestApplication();
+    await app.init();
+  });
+
+  afterEach(async () => {
+    await app.close();
+  });
 
   it('rejects an unauthenticated update with 401', async () => {
     await request(app.getHttpServer()).patch('/pools/1').send(dto).expect(401);
@@ -616,9 +648,7 @@ describe('PoolsController (donate auth)', () => {
   let app: INestApplication;
   let poolsService: {
     findByContractId: jest.Mock;
-  };
-  let contractService: {
-    buildDonateTransaction: jest.Mock;
+    buildDonateTx: jest.Mock;
   };
   const jwtSecret = process.env.JWT_SECRET ?? 'dev-secret';
   const signToken = (sub: string) =>
@@ -627,9 +657,7 @@ describe('PoolsController (donate auth)', () => {
   beforeEach(async () => {
     poolsService = {
       findByContractId: jest.fn(),
-    };
-    contractService = {
-      buildDonateTransaction: jest.fn(),
+      buildDonateTx: jest.fn(),
     };
 
     const moduleRef: TestingModule = await Test.createTestingModule({
@@ -637,7 +665,7 @@ describe('PoolsController (donate auth)', () => {
       providers: [
         { provide: PoolsService, useValue: poolsService },
         { provide: DonationsService, useValue: {} },
-        { provide: ContractService, useValue: contractService },
+        { provide: ContractService, useValue: {} },
         { provide: JwtService, useValue: {} },
         {
           provide: UsersService,
@@ -673,7 +701,10 @@ describe('PoolsController (donate auth)', () => {
       creatorWallet: 'GCREATOR',
       tokenAddress: 'GTOKEN',
     });
-    contractService.buildDonateTransaction.mockResolvedValue('unsigned_xdr');
+    poolsService.buildDonateTx.mockResolvedValue({
+      unsignedXdr: 'unsigned_xdr',
+      poolId: '1',
+    });
     const token = signToken('GDONOR');
     const dto: DonatePoolDto = { amount: '10000000' };
 
@@ -684,10 +715,9 @@ describe('PoolsController (donate auth)', () => {
       .expect(201)
       .expect({ unsignedXdr: 'unsigned_xdr' });
 
-    expect(contractService.buildDonateTransaction).toHaveBeenCalledWith(
+    expect(poolsService.buildDonateTx).toHaveBeenCalledWith(
+      expect.objectContaining({ contractPoolId: '1', tokenAddress: 'GTOKEN' }),
       'GDONOR',
-      1,
-      'GTOKEN',
       '10000000',
     );
   });
@@ -703,6 +733,6 @@ describe('PoolsController (donate auth)', () => {
       .send(dto)
       .expect(404);
 
-    expect(contractService.buildDonateTransaction).not.toHaveBeenCalled();
+    expect(poolsService.buildDonateTx).not.toHaveBeenCalled();
   });
 });

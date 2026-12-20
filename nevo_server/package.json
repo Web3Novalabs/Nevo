@@ -7,6 +7,7 @@
   "license": "UNLICENSED",
   "scripts": {
     "build": "nest build",
+    "backfill:pool-tokens": "ts-node -r tsconfig-paths/register ./scripts/backfill-pool-tokens.ts",
     "generate:openapi": "ts-node -r tsconfig-paths/register ./scripts/generate-openapi.ts",
     "generate:contract-bindings": "npm --prefix ../packages/nevo-contract-client run generate",
     "check:contract-bindings": "npm --prefix ../packages/nevo-contract-client run check",

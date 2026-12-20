@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import {
   Keypair,
+  StrKey,
   Transaction,
   FeeBumpTransaction,
   TransactionBuilder,
@@ -12,7 +13,6 @@ import {
   scValToNative,
 } from '@stellar/stellar-sdk';
 import { rpc as StellarRpc } from '@stellar/stellar-sdk';
-import { Client as NevoContractClient } from '@nevo/contract-client';
 import type { HistoryEntry } from '../transactions/history.service.js';
 import { StellarError } from './stellar.error.js';
 import { StellarConfig } from './stellar.config.js';
@@ -69,17 +69,11 @@ export class ContractService {
   private readonly logger = new Logger(ContractService.name);
   private readonly rpcServer: StellarRpc.Server;
   private readonly contract: Contract;
-  private readonly client: NevoContractClient;
 
   constructor(private readonly stellar: StellarConfig) {
     const { rpcUrl, contractId, network } = this.stellar;
     this.rpcServer = new StellarRpc.Server(rpcUrl);
     this.contract = new Contract(contractId);
-    this.client = new NevoContractClient({
-      contractId,
-      networkPassphrase: this.stellar.networkPassphrase,
-      rpcUrl,
-    });
     this.logger.log(`Stellar RPC connected: ${rpcUrl} (${network})`);
   }
 
@@ -109,50 +103,30 @@ export class ContractService {
   }
 
   async buildDonateTransaction(
-    sourcePublicKey: string,
-    poolId: number,
     donor: string,
-    token: string,
+    poolId: number,
     amount: string,
+    tokenAddress = this.stellar.tokenAddress,
   ): Promise<string> {
     return this.buildTransaction(
-      sourcePublicKey,
-      this.client.donate({
-        donor: sourcePublicKey,
-        pool_id: poolId,
-        amount: BigInt(amount),
-      }),
-    );
-  }
-
-  buildDonateWithTokenTransaction(
-    sourcePublicKey: string,
-    poolId: number,
-    tokenAddress: string,
-    amount: string,
-  ): string {
-    return this.buildTransaction(
-      sourcePublicKey,
-      this.client.donate_with_token({
-        donor: sourcePublicKey,
-        pool_id: poolId,
-        token: tokenAddress,
-        amount: BigInt(amount),
-      }),
+      donor,
       this.contract.call(
         'donate_with_token',
         nativeToScVal(poolId, { type: 'u32' }),
         nativeToScVal(donor, { type: 'address' }),
-        nativeToScVal(token, { type: 'address' }),
-        nativeToScVal(BigInt(amount), { type: 'i128' }),
+        nativeToScVal(tokenAddress, { type: 'address' }),
+        nativeToScVal(this.parseAmount(amount), { type: 'i128' }),
       ),
     );
   }
 
-  async buildWithdrawTransaction(
-        nativeToScVal(this.parseAmount(amount), { type: 'i128' }),
-      ),
-    );
+  buildDonateWithTokenTransaction(
+    donor: string,
+    poolId: number,
+    tokenAddress: string,
+    amount: string,
+  ): Promise<string> {
+    return this.buildDonateTransaction(donor, poolId, amount, tokenAddress);
   }
 
   /**
@@ -180,10 +154,27 @@ export class ContractService {
   ): Promise<string> {
     return this.buildTransaction(
       sourcePublicKey,
-      this.client.withdraw_unallocated_funds({
-        pool_id: poolId,
-        token: tokenAddress,
-      }),
+      this.contract.call(
+        'withdraw_unallocated_funds',
+        nativeToScVal(poolId, { type: 'u32' }),
+        nativeToScVal(tokenAddress, { type: 'address' }),
+      ),
+    );
+  }
+
+  buildRefundTransaction(
+    donor: string,
+    poolId: number,
+    tokenAddress: string,
+  ): Promise<string> {
+    return this.buildTransaction(
+      donor,
+      this.contract.call(
+        'refund_donation',
+        nativeToScVal(poolId, { type: 'u32' }),
+        nativeToScVal(donor, { type: 'address' }),
+        nativeToScVal(tokenAddress, { type: 'address' }),
+      ),
     );
   }
 
@@ -194,10 +185,6 @@ export class ContractService {
     return this.buildTransaction(
       sourcePublicKey,
       this.contract.call('close_pool', nativeToScVal(poolId, { type: 'u32' })),
-      this.client.close_pool({
-        pool_id: poolId,
-        caller: sourcePublicKey,
-      }),
     );
   }
 
@@ -228,22 +215,6 @@ export class ContractService {
     try {
       const prepared = await this.rpcServer.prepareTransaction(tx);
       return prepared.toXDR();
-    } catch (err: unknown) {
-      throw this.mapError(err);
-    }
-  }
-
-  /**
-   * Builds a transaction from a generated-client call. The generated
-   * `Client` returns an assembled `Transaction` (via `AssembledTransaction`),
-   * so we only need to re-serialize it to XDR here.
-   */
-  private buildTransactionFromClient(
-    call: { build: () => Promise<Transaction> } | Transaction,
-  ): string {
-    try {
-      if (call instanceof Transaction) return call.toXDR();
-      throw new StellarError('tx_build_failed');
     } catch (err: unknown) {
       throw this.mapError(err);
     }
@@ -280,7 +251,7 @@ export class ContractService {
       return;
 
     const functionName = invocation.functionName().toString();
-    const [first, second, third] = invocation
+    const [first, second, third, fourth] = invocation
       .args()
       .map((arg) => String(scValToNative(arg)));
     switch (functionName) {
@@ -288,6 +259,9 @@ export class ContractService {
         if (first === wallet)
           return { type: 'pool_creation', amount: '0', recipient: wallet };
         return;
+      case 'donate_with_token':
+        if (second !== wallet || fourth === undefined) return;
+        return { type: 'donation', amount: fourth, recipient: first ?? '' };
       case 'donate':
         if (third !== undefined && second !== wallet) return;
         return {
@@ -295,6 +269,7 @@ export class ContractService {
           amount: third ?? second ?? '0',
           recipient: first ?? '',
         };
+      case 'withdraw_unallocated_funds':
       case 'withdraw':
         return { type: 'withdrawal', amount: '0', recipient: first ?? '' };
       case 'close_pool':
@@ -423,27 +398,12 @@ export class ContractService {
 
   async getContributionOnChain(poolId: number, donor: string): Promise<bigint> {
     try {
-      const native = await this.simulateRead<unknown>('get_contribution', [
+      const native = await this.simulateRead<unknown>(
+        'get_contribution',
         nativeToScVal(poolId, { type: 'u32' }),
         nativeToScVal(donor, { type: 'address' }),
-      ]);
+      );
       return typeof native === 'bigint' ? native : BigInt(String(native));
-      const val = xdr.ScVal.fromXDR(retVal.toXDR());
-      if (val.switch().name === 'scvI128') {
-        const parts = val.i128();
-        if (!parts) return 0n;
-        return (
-          (BigInt(parts.hi().toString()) << 64n) | BigInt(parts.lo().toString())
-        );
-      }
-      if (val.switch().name === 'scvU128') {
-        const parts = val.u128();
-        if (!parts) return 0n;
-        return (
-          (BigInt(parts.hi().toString()) << 64n) | BigInt(parts.lo().toString())
-        );
-      }
-      return 0n;
     } catch (err: unknown) {
       this.logger.error(
         `Failed to fetch contribution on-chain for poolId ${poolId}, donor ${donor}`,
@@ -533,39 +493,30 @@ export class ContractService {
       nativeToScVal(poolId, { type: 'u32' }),
     );
     return typeof native === 'bigint' ? native : BigInt(String(native));
-    const keypair = this.stellar.sourceSecret
-      ? Keypair.fromSecret(this.stellar.sourceSecret)
-      : Keypair.random();
-    const account = await this.rpcServer.getAccount(keypair.publicKey());
-    const tx = new TransactionBuilder(account, {
-      fee: BASE_FEE,
-      networkPassphrase: this.stellar.networkPassphrase,
-    })
-      .addOperation(
-        this.contract.call(
-          'get_total_raised',
-          nativeToScVal(poolId, { type: 'u32' }),
-        ),
-      )
-      .setTimeout(30)
-      .build();
+  }
 
-    const result = await this.rpcServer.simulateTransaction(tx);
-    if ('error' in result) {
-      throw new Error(
-        `get_total_raised simulation failed: ${String(result.error)}`,
+  async fetchPoolTokenOnChain(poolId: number): Promise<string | null> {
+    try {
+      const token = await this.simulateRead<unknown>(
+        'get_pool_token',
+        nativeToScVal(poolId, { type: 'u32' }),
       );
+      if (typeof token !== 'string' || !StrKey.isValidContract(token)) {
+        throw new Error('Invalid token address returned by get_pool_token');
+      }
+      return token;
+    } catch (error) {
+      // The deployed ABI uses PoolNotFound (1) for an unconfigured token.
+      if (
+        error instanceof Error &&
+        /^get_pool_token simulation failed: [^\n]*Error\(Contract,\s*#1\)(?:[.,; \r\n]|$)/.test(
+          error.message,
+        )
+      ) {
+        return null;
+      }
+      throw error;
     }
-
-    const retVal = result.result?.retval;
-    if (!retVal) {
-      throw new Error('get_total_raised simulation returned no value');
-    }
-
-    const native: unknown = scValToNative(retVal);
-    return this.parseAmount(
-      typeof native === 'bigint' ? native : String(native),
-    );
   }
 
   async getTotalRaisedOnChain(poolId: number): Promise<bigint> {

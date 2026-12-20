@@ -9,8 +9,12 @@ import { ProcessedEvent } from './sync/processed-event.entity.js';
 import { SyncState } from './sync/sync-state.entity.js';
 import { User } from './users/user.entity.js';
 
-const ENTITIES = [User, Pool, Donation, Refund, SyncState, Nonce, Comment];
-const ENTITIES = [User, Pool, Donation, SyncState,
+const ENTITIES = [
+  User,
+  Pool,
+  Donation,
+  Refund,
+  SyncState,
   Nonce,
   Comment,
   ProcessedEvent,

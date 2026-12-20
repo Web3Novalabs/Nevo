@@ -35,10 +35,7 @@ describe('OpenAPI response schemas', () => {
       .useValue({ canActivate: () => true })
       .compile();
     const app = moduleRef.createNestApplication();
-    document = SwaggerModule.createDocument(
-      app,
-      new DocumentBuilder().build(),
-    );
+    document = SwaggerModule.createDocument(app, new DocumentBuilder().build());
     await app.close();
   });
 
@@ -61,6 +58,18 @@ describe('OpenAPI response schemas', () => {
     expect(Object.keys(schema.properties ?? {})).toEqual(
       expect.arrayContaining(['title', 'raisedOnChain', 'closedOnChain']),
     );
+  });
+
+  it('documents a nullable pool token and the authenticated refund response', () => {
+    const pool = document.components?.schemas?.PoolResponseDto as Schema;
+    expect(pool.properties?.tokenAddress).toMatchObject({
+      type: 'string',
+      nullable: true,
+      maxLength: 56,
+    });
+    const refund = document.paths['/pools/{id}/refund']?.post;
+    expect(refund?.security).toEqual([{ bearer: [] }]);
+    expect(refund?.responses).toHaveProperty('201');
   });
 
   it('references a named schema from every pools, donations and auth success response', () => {

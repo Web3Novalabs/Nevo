@@ -55,7 +55,9 @@ function makeService() {
     save: (row: Row) => Promise.resolve(row),
     count: () => Promise.resolve(deadLetters.length),
   };
+  const recordRefund = jest.fn().mockResolvedValue(true);
   const poolsService = {
+    decrementRaised: jest.fn(),
     upsertFromChain: jest.fn((a: { contractPoolId: string }) => {
       handlerCalls.push(a.contractPoolId);
       return Promise.resolve();
@@ -70,7 +72,7 @@ function makeService() {
   };
   const service = new SyncService(
     poolsService as never,
-    {} as never,
+    { recordRefund } as never,
     {
       save: (r: { value: string }) => {
         cursor = r.value;
@@ -87,6 +89,7 @@ function makeService() {
     processed,
     deadLetters,
     poolsService,
+    recordRefund,
     handlerCalls,
     getCursor: () => cursor,
   };
@@ -161,5 +164,39 @@ describe('SyncService per-event idempotency and dead letters', () => {
     await service.replayDeadLetter(id);
     await service.replayDeadLetter(id);
     expect(handlerCalls).toEqual(['p1']);
+  });
+});
+
+describe('SyncService refund delegation', () => {
+  it('lets the atomic refund recorder own the balance change', async () => {
+    const { service, poolsService, recordRefund } = makeService();
+    const refund = {
+      topic: ['don_refnd', 'pool-5'],
+      value: ['GDONOR', '300'],
+      txHash: 'refund-tx',
+    };
+
+    await service.processRefundEvent(refund);
+
+    expect(recordRefund).toHaveBeenCalledTimes(1);
+    expect(recordRefund).toHaveBeenCalledWith({
+      poolId: 'pool-5',
+      donorWallet: 'GDONOR',
+      amount: '300',
+      txHash: 'refund-tx',
+    });
+    expect(poolsService.decrementRaised).not.toHaveBeenCalled();
+  });
+
+  it('does not record a refund without an on-chain transaction hash', async () => {
+    const { service, poolsService, recordRefund } = makeService();
+
+    await service.processRefundEvent({
+      topic: ['don_refnd', 'pool-5'],
+      value: ['GDONOR', '300'],
+    });
+
+    expect(recordRefund).not.toHaveBeenCalled();
+    expect(poolsService.decrementRaised).not.toHaveBeenCalled();
   });
 });
