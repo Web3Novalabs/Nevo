@@ -820,35 +820,6 @@ export function deletePoolComment(
   );
 }
 
-export interface ReportCommentResponse {
-  reported: boolean;
-  hidden: boolean;
-  reportCount: number;
-}
-
-export function reportPoolComment(
-  poolId: string | number,
-  commentId: string | number,
-  reason?: string
-): Promise<ReportCommentResponse> {
-  return apiClient.post<ReportCommentResponse>(
-    `/pools/${poolId}/comments/${commentId}/report`,
-    reason ? { reason } : {},
-    { requireAuth: true }
-  );
-}
-
-export interface PoolCategoryCount {
-  category: string;
-  count: number;
-}
-
-export function fetchPoolCategories(): Promise<PoolCategoryCount[]> {
-  return apiClient.get<PoolCategoryCount[]>('/pools/categories', {
-    requireAuth: false,
-  });
-}
-
 // ─── Type exports for main branch compatibility ─────────────────────────────
 
 export interface ApiHistoryItem {
