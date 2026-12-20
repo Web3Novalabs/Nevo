@@ -1,6 +1,11 @@
-import { INestApplication, ValidationPipe } from '@nestjs/common';
+import {
+  ExecutionContext,
+  INestApplication,
+  ValidationPipe,
+} from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import request from 'supertest';
+import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { ContractService } from '../../contract/contract.service';
 import { PoolsController } from '../pools.controller';
 import { PoolsService } from '../pools.service';
@@ -16,9 +21,11 @@ describe('UpdatePoolDto (PATCH /pools/:id body contract)', () => {
   let updateMeta: jest.Mock;
 
   beforeEach(async () => {
-    updateMeta = jest.fn().mockImplementation((id: string, dto: object) =>
-      Promise.resolve({ contractPoolId: id, ...dto }),
-    );
+    updateMeta = jest
+      .fn()
+      .mockImplementation((id: string, dto: object) =>
+        Promise.resolve({ contractPoolId: id, ...dto }),
+      );
 
     const moduleRef: TestingModule = await Test.createTestingModule({
       controllers: [PoolsController],
@@ -30,14 +37,28 @@ describe('UpdatePoolDto (PATCH /pools/:id body contract)', () => {
             findAll: jest.fn(),
             findOneMerged: jest.fn(),
             updateMeta,
-            findByContractId: jest.fn(),
+            findByContractId: jest
+              .fn()
+              .mockResolvedValue({ creatorWallet: 'GCREATOR' }),
             buildWithdrawTx: jest.fn(),
             buildClosePoolTx: jest.fn(),
           },
         },
         { provide: ContractService, useValue: {} },
       ],
-    }).compile();
+    })
+      // Auth is covered in pools.controller.spec.ts; act as the pool creator.
+      .overrideGuard(JwtAuthGuard)
+      .useValue({
+        canActivate: (context: ExecutionContext) => {
+          const req = context
+            .switchToHttp()
+            .getRequest<{ user?: { publicKey: string } }>();
+          req.user = { publicKey: 'GCREATOR' };
+          return true;
+        },
+      })
+      .compile();
 
     app = moduleRef.createNestApplication();
     // Same configuration as main.ts.

@@ -61,7 +61,7 @@ fn test_creation_fee_sufficient_balance_succeeds() {
         &creator,
         &String::from_str(&env, "Scholarship Fund"),
         &String::from_str(&env, "Supporting students in need"),
-        &5_000_000_000u128,
+        &5_000_000_000i128,
         &100_000u64,
         &fee_token,
     );
@@ -99,7 +99,7 @@ fn test_creation_fee_insufficient_balance_fails() {
         &creator,
         &String::from_str(&env, "Failing Fund"),
         &String::from_str(&env, "This should not be created"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
         &fee_token,
     );
@@ -131,7 +131,7 @@ fn test_creation_fee_zero_allows_creation_without_balance_check() {
         &creator,
         &String::from_str(&env, "Free Pool"),
         &String::from_str(&env, "No fee required"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
         &fee_token,
     );
@@ -168,7 +168,7 @@ fn test_creation_fee_tokens_transferred_to_contract() {
         &creator,
         &String::from_str(&env, "Fee Transfer Pool"),
         &String::from_str(&env, "Checking token transfer"),
-        &5_000_000_000u128,
+        &5_000_000_000i128,
         &100_000u64,
         &fee_token,
     );
@@ -203,7 +203,7 @@ fn test_creation_fee_pool_created_event_emitted() {
     let admin = Address::generate(&env);
     let creator = Address::generate(&env);
     let fee: i128 = 100_000_000;
-    let goal = 3_000_000_000u128;
+    let goal = 3_000_000_000i128;
     let title = String::from_str(&env, "Event Test Pool");
     let description = String::from_str(&env, "Checking event emission");
 
@@ -222,13 +222,7 @@ fn test_creation_fee_pool_created_event_emitted() {
     );
 
     // Retrieve all events emitted in this test context
-    let events = env.events().all();
-
-    // At least one event must have been emitted by the contract
-    let contract_events_count = events
-        .iter()
-        .filter(|(contract, _topics, _data)| *contract == contract_id)
-        .count();
+    let contract_events_count = crate::test_support::event_count(&env, &contract_id);
 
     assert!(
         contract_events_count > 0,

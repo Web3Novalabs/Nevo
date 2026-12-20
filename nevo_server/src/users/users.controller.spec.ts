@@ -12,9 +12,14 @@ import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { JwtStrategy } from '../auth/jwt.strategy';
 import { JWT_SECRET_FALLBACK } from '../auth/jwt.config';
 import { User } from './user.entity';
+import { Keypair } from '@stellar/stellar-sdk';
+
+const VALID_KEY = Keypair.random().publicKey();
+const UNKNOWN_KEY = Keypair.random().publicKey();
 
 const makeUser = (overrides: Partial<User> = {}): User => ({
   id: 'uuid-1',
+  tokenVersion: 0,
   publicKey: 'GABC1234567890',
   displayName: 'Alice',
   createdAt: new Date(),
@@ -22,16 +27,21 @@ const makeUser = (overrides: Partial<User> = {}): User => ({
   ...overrides,
 });
 
-const makeReq = (publicKey: string) =>
-  ({ user: { publicKey } }) as { user: { publicKey: string } } & any;
+const makeReq = (publicKey: string) => ({ user: { publicKey } });
 
 describe('UsersController', () => {
   let controller: UsersController;
-  let usersService: { updateDisplayName: jest.Mock };
+  let usersService: {
+    updateDisplayName: jest.Mock;
+    findByPublicKey: jest.Mock;
+    findPublicProfile: jest.Mock;
+  };
 
   beforeEach(async () => {
     usersService = {
       updateDisplayName: jest.fn(),
+      findByPublicKey: jest.fn(),
+      findPublicProfile: jest.fn(),
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -50,6 +60,17 @@ describe('UsersController', () => {
 
   it('should be defined', () => {
     expect(controller).toBeDefined();
+  });
+
+  it('returns only the signed-in user’s profile fields', async () => {
+    const user = makeUser();
+    usersService.findByPublicKey.mockResolvedValue(user);
+    await expect(controller.getMe(makeReq(user.publicKey))).resolves.toEqual({
+      publicKey: user.publicKey,
+      displayName: user.displayName,
+      createdAt: user.createdAt,
+    });
+    expect(usersService.findByPublicKey).toHaveBeenCalledWith(user.publicKey);
   });
 
   describe('updateMe (PATCH /users/me)', () => {
@@ -159,6 +180,78 @@ describe('UsersController', () => {
     });
   });
 
+  describe('getPublicProfile (GET /users/:publicKey)', () => {
+    const publicKey = VALID_KEY;
+
+    it('returns the public profile DTO from usersService', async () => {
+      const profile = {
+        publicKey,
+        displayName: 'Alice',
+        joinedAt: new Date('2024-01-01T00:00:00.000Z'),
+        poolsCreated: 3,
+        totalRaised: '1500.0000000',
+      };
+      usersService.findPublicProfile.mockResolvedValue(profile);
+
+      const result = await controller.getPublicProfile(publicKey);
+
+      expect(usersService.findPublicProfile).toHaveBeenCalledWith(publicKey);
+      expect(result).toEqual(profile);
+    });
+
+    it('does not expose private fields such as id, createdAt or updatedAt', async () => {
+      usersService.findPublicProfile.mockResolvedValue({
+        publicKey,
+        displayName: 'Alice',
+        joinedAt: new Date('2024-01-01T00:00:00.000Z'),
+        poolsCreated: 0,
+        totalRaised: '0.0000000',
+      });
+
+      const result = (await controller.getPublicProfile(
+        publicKey,
+      )) as unknown as Record<string, unknown>;
+
+      expect(result).not.toHaveProperty('id');
+      expect(result).not.toHaveProperty('createdAt');
+      expect(result).not.toHaveProperty('updatedAt');
+    });
+
+    it('throws NotFoundException when the user does not exist', async () => {
+      usersService.findPublicProfile.mockResolvedValue(null);
+
+      await expect(controller.getPublicProfile(UNKNOWN_KEY)).rejects.toThrow(
+        NotFoundException,
+      );
+    });
+
+    it('throws NotFoundException with "User not found" message', async () => {
+      usersService.findPublicProfile.mockResolvedValue(null);
+
+      await expect(controller.getPublicProfile(UNKNOWN_KEY)).rejects.toThrow(
+        'User not found',
+      );
+    });
+
+    it('propagates unexpected errors from usersService', async () => {
+      usersService.findPublicProfile.mockRejectedValue(
+        new Error('DB connection lost'),
+      );
+
+      await expect(controller.getPublicProfile(publicKey)).rejects.toThrow(
+        'DB connection lost',
+      );
+    });
+
+    it('does not apply JwtAuthGuard to the public profile route', () => {
+      const metadata = Reflect.getMetadata(
+        '__guards__',
+        UsersController.prototype.getPublicProfile,
+      );
+      expect(metadata).toBeUndefined();
+    });
+  });
+
   describe('JwtAuthGuard protection on updateMe route', () => {
     it('applies JwtAuthGuard to the updateMe method', () => {
       const metadata = Reflect.getMetadata(
@@ -175,7 +268,6 @@ describe('UsersController', () => {
 
     it('does not apply JwtAuthGuard at the class level (only on specific routes)', () => {
       // Guard is only on the method, not the whole controller
-      const classMetadata = Reflect.getMetadata('__guards__', UsersController);
       // class-level guards would be defined; method-level is sufficient
       const methodMetadata = Reflect.getMetadata(
         '__guards__',
@@ -188,15 +280,28 @@ describe('UsersController', () => {
 
 describe('UsersController (PATCH /users/me validation)', () => {
   let app: INestApplication;
-  let usersService: { updateDisplayName: jest.Mock };
+  let usersService: {
+    updateDisplayName: jest.Mock;
+    findByPublicKey: jest.Mock;
+    findPublicProfile: jest.Mock;
+  };
 
   const jwtSecret = process.env.JWT_SECRET ?? JWT_SECRET_FALLBACK;
   const signToken = (publicKey: string) =>
-    new JwtService({ secret: jwtSecret }).sign({ sub: publicKey });
+    new JwtService({ secret: jwtSecret }).sign({
+      sub: publicKey,
+      tokenVersion: 0,
+    });
 
   beforeEach(async () => {
     usersService = {
       updateDisplayName: jest.fn().mockResolvedValue(makeUser()),
+      findByPublicKey: jest
+        .fn()
+        .mockImplementation((publicKey: string) =>
+          Promise.resolve({ publicKey, tokenVersion: 0 }),
+        ),
+      findPublicProfile: jest.fn(),
     };
 
     const moduleRef: TestingModule = await Test.createTestingModule({
@@ -251,5 +356,88 @@ describe('UsersController (PATCH /users/me validation)', () => {
       'Bob',
     );
     expect(res.body).toMatchObject({ displayName: 'Bob' });
+  });
+});
+
+describe('UsersController (GET /users/:publicKey)', () => {
+  let app: INestApplication;
+  let usersService: {
+    updateDisplayName: jest.Mock;
+    findByPublicKey: jest.Mock;
+    findPublicProfile: jest.Mock;
+  };
+
+  const validKey = VALID_KEY;
+
+  beforeEach(async () => {
+    usersService = {
+      updateDisplayName: jest.fn(),
+      findByPublicKey: jest
+        .fn()
+        .mockImplementation((publicKey: string) =>
+          Promise.resolve({ publicKey, tokenVersion: 0 }),
+        ),
+      findPublicProfile: jest.fn(),
+    };
+
+    const moduleRef: TestingModule = await Test.createTestingModule({
+      controllers: [UsersController],
+      providers: [
+        { provide: UsersService, useValue: usersService },
+        JwtStrategy,
+      ],
+    }).compile();
+
+    app = moduleRef.createNestApplication();
+    app.useGlobalPipes(
+      new ValidationPipe({
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        transform: true,
+      }),
+    );
+    await app.init();
+  });
+
+  afterEach(async () => {
+    await app.close();
+    jest.clearAllMocks();
+  });
+
+  it('returns 200 with the public DTO for a valid key', async () => {
+    usersService.findPublicProfile.mockResolvedValue({
+      publicKey: validKey,
+      displayName: 'Alice',
+      joinedAt: new Date('2024-01-01T00:00:00.000Z'),
+      poolsCreated: 2,
+      totalRaised: '100.0000000',
+    });
+
+    const res = await request(app.getHttpServer())
+      .get(`/users/${validKey}`)
+      .expect(200);
+
+    expect(usersService.findPublicProfile).toHaveBeenCalledWith(validKey);
+    expect(res.body).toMatchObject({
+      publicKey: validKey,
+      displayName: 'Alice',
+      poolsCreated: 2,
+      totalRaised: '100.0000000',
+    });
+    expect(res.body).not.toHaveProperty('id');
+    expect(res.body).not.toHaveProperty('createdAt');
+    expect(res.body).not.toHaveProperty('updatedAt');
+  });
+
+  it('returns 400 for an invalid key format', async () => {
+    await request(app.getHttpServer()).get('/users/not-a-key').expect(400);
+
+    expect(usersService.findPublicProfile).not.toHaveBeenCalled();
+  });
+
+  it('returns 404 for an unknown key', async () => {
+    usersService.findPublicProfile.mockResolvedValue(null);
+
+    await request(app.getHttpServer()).get(`/users/${validKey}`).expect(404);
   });
 });

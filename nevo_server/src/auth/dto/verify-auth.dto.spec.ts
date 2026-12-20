@@ -15,8 +15,9 @@ describe('VerifyAuthDto (POST /auth/verify body contract)', () => {
   let verify: jest.Mock;
 
   /** A minimal valid payload that should always pass validation. */
-  const VALID_PUBLIC_KEY = 'GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCW7M';
-  const VALID_SIGNATURE = 'deadbeef01234567';
+  const VALID_PUBLIC_KEY =
+    'GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCW7M';
+  const VALID_SIGNATURE = Buffer.alloc(64, 1).toString('base64');
   const VALID_MESSAGE = 'some-nonce-value';
 
   const validBody = {
@@ -80,7 +81,29 @@ describe('VerifyAuthDto (POST /auth/verify body contract)', () => {
     expect(verify).not.toHaveBeenCalled();
   });
 
-  it('rejects a non-hex signature with 400', async () => {
+  it('accepts a legacy hex signature', async () => {
+    const body = { ...validBody, signature: 'ab'.repeat(64) };
+    await request(app.getHttpServer())
+      .post('/auth/verify')
+      .send(body)
+      .expect(201);
+
+    expect(verify).toHaveBeenCalledWith(body);
+  });
+
+  it.each([
+    ['hex', 'deadbeef01234567'],
+    ['base64', Buffer.alloc(32, 1).toString('base64')],
+  ])('rejects a %s signature that is not 64 bytes with 400', async (_, sig) => {
+    await request(app.getHttpServer())
+      .post('/auth/verify')
+      .send({ ...validBody, signature: sig })
+      .expect(400);
+
+    expect(verify).not.toHaveBeenCalled();
+  });
+
+  it('rejects a signature that is neither base64 nor hex with 400', async () => {
     await request(app.getHttpServer())
       .post('/auth/verify')
       .send({ ...validBody, signature: 'not-hex-!@#$' })
@@ -99,7 +122,8 @@ describe('VerifyAuthDto (POST /auth/verify body contract)', () => {
   });
 
   it('rejects a missing publicKey with 400', async () => {
-    const { publicKey: _omitted, ...bodyWithoutKey } = validBody;
+    const bodyWithoutKey: Record<string, unknown> = { ...validBody };
+    delete bodyWithoutKey.publicKey;
     await request(app.getHttpServer())
       .post('/auth/verify')
       .send(bodyWithoutKey)
@@ -109,7 +133,8 @@ describe('VerifyAuthDto (POST /auth/verify body contract)', () => {
   });
 
   it('rejects a missing signature with 400', async () => {
-    const { signature: _omitted, ...bodyWithoutSig } = validBody;
+    const bodyWithoutSig: Record<string, unknown> = { ...validBody };
+    delete bodyWithoutSig.signature;
     await request(app.getHttpServer())
       .post('/auth/verify')
       .send(bodyWithoutSig)

@@ -1,48 +1,51 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
+import { StrKey } from '@stellar/stellar-sdk';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { IsNull, MoreThan, Repository } from 'typeorm';
 import { Pool, PoolStatus } from './pool.entity.js';
 import type { UpdatePoolDto } from './dto/update-pool.dto.js';
 import type { CreatePoolDto } from './dto/create-pool.dto.js';
-import type { FilterPoolsDto } from './dto/filter-pools.dto.js';
+import { PoolSortOrder, type FilterPoolsDto } from './dto/filter-pools.dto.js';
 import { ContractService } from '../contract/contract.service.js';
+import { StellarConfig } from '../contract/stellar.config.js';
 
 export interface ChainPoolData {
   contractPoolId: string;
   creatorWallet: string;
   goal: string;
+  title?: string;
+  description?: string;
 }
 
-interface PoolRow {
-  id: string;
-  contract_pool_id: string;
-  title: string;
-  description: string;
-  category: string;
-  creator_wallet: string;
-  status: PoolStatus;
-  goal: string;
-  raised: string;
-  image_url: string | null;
-  created_at: Date;
-  updated_at: Date;
-}
+/** Length of the `pools.title` column. */
+const MAX_TITLE_LENGTH = 255;
+
+/**
+ * Makes an on-chain string safe to store. Contract strings may contain NUL
+ * bytes, which Postgres text rejects; a failed insert would stop the event
+ * sync from advancing past the event.
+ */
+const toStoredText = (text = ''): string => text.replaceAll('\0', '');
 
 @Injectable()
 export class PoolsService {
+  private deadlineSyncCursor: string | undefined;
+
   constructor(
     @InjectRepository(Pool)
     private readonly poolRepo: Repository<Pool>,
     private readonly contractService: ContractService,
+    private readonly stellar: StellarConfig,
   ) {}
 
   /**
    * Creates or updates the local record of a pool observed on-chain.
    *
    * An existing pool (matched on `contractPoolId`) has its creator and goal
-   * refreshed; off-chain metadata such as title, description and image is left
-   * untouched. A pool seen for the first time is inserted with empty metadata
-   * and zero raised, ready to be filled in later.
+   * refreshed; metadata such as title, description and image is left
+   * untouched, since the creator may have edited it off-chain. A pool seen for
+   * the first time is inserted with its on-chain title and description (the
+   * title cut to the column length) and zero raised.
    * @param data Pool fields read from the contract.
    * @returns The saved pool entity.
    */
@@ -62,8 +65,8 @@ export class PoolsService {
         contractPoolId: data.contractPoolId,
         creatorWallet: data.creatorWallet,
         goal: data.goal,
-        title: '',
-        description: '',
+        title: toStoredText(data.title).slice(0, MAX_TITLE_LENGTH),
+        description: toStoredText(data.description),
         category: '',
         status: PoolStatus.Active,
         raised: '0',
@@ -85,23 +88,87 @@ export class PoolsService {
     const queryBuilder = this.poolRepo.createQueryBuilder('pool');
 
     if (query.category) {
-      queryBuilder.andWhere('LOWER(pool.category) = LOWER(:category)', { category: query.category });
+      queryBuilder.andWhere('LOWER(pool.category) = LOWER(:category)', {
+        category: query.category,
+      });
     }
 
     if (query.status) {
       queryBuilder.andWhere('pool.status = :status', { status: query.status });
     }
 
+    if (query.creator) {
+      queryBuilder.andWhere('pool.creatorWallet = :creator', {
+        creator: query.creator,
+      });
+    }
+
     if (query.search) {
+      const escaped = query.search.replace(/[!%_\\]/g, '!$&');
       queryBuilder.andWhere(
-        '(LOWER(pool.title) LIKE LOWER(:search) OR LOWER(pool.description) LIKE LOWER(:search))',
-        { search: `%${query.search}%` },
+        "(pool.title ILIKE :search ESCAPE '!' OR pool.description ILIKE :search ESCAPE '!')",
+        { search: `%${escaped}%` },
       );
     }
 
-    queryBuilder.orderBy('pool.createdAt', 'DESC').skip(skip).take(limit);
+    if (query.sortBy === PoolSortOrder.MostRaised) {
+      queryBuilder.addOrderBy('pool.raised', 'DESC');
+    } else if (query.sortBy === PoolSortOrder.GoalLow) {
+      queryBuilder.addOrderBy('pool.goal', 'ASC');
+    } else if (query.sortBy === PoolSortOrder.EndingSoon) {
+      queryBuilder.addOrderBy(
+        `CASE WHEN pool.status = :activeStatus AND
+          pool.applicationDeadline > EXTRACT(EPOCH FROM CURRENT_TIMESTAMP)
+          THEN pool.applicationDeadline END`,
+        'ASC',
+        'NULLS LAST',
+      );
+      queryBuilder.setParameter('activeStatus', PoolStatus.Active);
+    }
+
+    queryBuilder
+      .addOrderBy('pool.createdAt', 'DESC')
+      .addOrderBy('pool.id', 'DESC')
+      .skip(skip)
+      .take(limit);
     const [data, total] = await queryBuilder.getManyAndCount();
     return { data, total, page, limit };
+  }
+
+  async syncApplicationDeadlines(): Promise<void> {
+    const batchSize = 100;
+    const pools = await this.poolRepo.find({
+      select: { id: true, contractPoolId: true },
+      where: {
+        applicationDeadline: IsNull(),
+        ...(this.deadlineSyncCursor && {
+          id: MoreThan(this.deadlineSyncCursor),
+        }),
+      },
+      order: { id: 'ASC' },
+      take: batchSize,
+    });
+
+    if (pools.length === 0) {
+      this.deadlineSyncCursor = undefined;
+      return;
+    }
+
+    const poolIds = pools.map(({ contractPoolId }) => contractPoolId);
+    const deadlines =
+      await this.contractService.getPoolApplicationDeadlines(poolIds);
+    for (const pool of pools) {
+      const deadline = deadlines.get(pool.contractPoolId);
+      if (deadline !== undefined) {
+        await this.poolRepo.update(
+          { id: pool.id, applicationDeadline: IsNull() },
+          { applicationDeadline: deadline },
+        );
+      }
+    }
+
+    this.deadlineSyncCursor =
+      pools.length === batchSize ? pools.at(-1)?.id : undefined;
   }
 
   async create(dto: CreatePoolDto): Promise<Pool> {
@@ -130,6 +197,22 @@ export class PoolsService {
     if (dto.imageUrl !== undefined) pool.imageUrl = dto.imageUrl;
     if (dto.category !== undefined) pool.category = dto.category;
     return this.poolRepo.save(pool);
+  }
+
+  async setTokenFromChain(
+    contractPoolId: string,
+    tokenAddress: string,
+  ): Promise<void> {
+    if (!StrKey.isValidContract(tokenAddress)) {
+      throw new Error('Invalid indexed pool token address');
+    }
+    const result = await this.poolRepo.update(
+      { contractPoolId },
+      { tokenAddress },
+    );
+    if (!result.affected) {
+      throw new NotFoundException('Pool not found for token update');
+    }
   }
 
   async findByContractId(contractPoolId: string): Promise<Pool | null> {
@@ -183,65 +266,134 @@ export class PoolsService {
     };
   }
 
-  async markCompleted(contractPoolId: string): Promise<Pool | null> {
+  /**
+   * Set the DB status for a pool; a no-op when the pool is unknown or
+   * already has the requested status.
+   */
+  async markStatus(
+    contractPoolId: string,
+    status: PoolStatus,
+  ): Promise<Pool | null> {
     const pool = await this.poolRepo.findOne({ where: { contractPoolId } });
     if (!pool) return null;
-    pool.status = PoolStatus.Completed;
+    if (pool.status !== status) {
+      pool.status = status;
+      return this.poolRepo.save(pool);
+    }
+    return pool;
+  }
+
+  async incrementRaised(
+    contractPoolId: string,
+    amount: string,
+  ): Promise<Pool | null> {
+    const pool = await this.poolRepo.findOne({ where: { contractPoolId } });
+    if (!pool) return null;
+
+    const currentRaised = BigInt(pool.raised || '0');
+    const additionalAmount = BigInt(amount);
+    pool.raised = (currentRaised + additionalAmount).toString();
+
     return this.poolRepo.save(pool);
   }
 
   /**
-   * Atomically adds `amount` to a pool's raised total.
-   *
-   * Runs a single `UPDATE pools SET raised = raised + :amount WHERE
-   * contract_pool_id = :id RETURNING *`, so concurrent donation events can
-   * never overwrite each other's increments.
+   * Sets the pool's raised total to an absolute value derived from the
+   * on-chain running total published in a contribution event.
    * @param contractPoolId The pool's on-chain id.
-   * @param amount Integer amount in base units; anything else is rejected.
-   * @returns The updated pool, or null if no such pool is stored locally.
+   * @param total The new absolute raised total (as a numeric string).
+   * @returns The updated pool, or `null` if the pool is unknown.
    */
-  async incrementRaised(contractPoolId: string, amount: string): Promise<Pool | null> {
-    const increment = BigInt(amount).toString();
-
-    const result = await this.poolRepo
-      .createQueryBuilder()
-      .update(Pool)
-      .set({ raised: () => 'raised + :amount' })
-      .where('contract_pool_id = :id', { id: contractPoolId })
-      .setParameter('amount', increment)
-      .returning('*')
-      .execute();
-
-    const [row] = (result.raw ?? []) as PoolRow[];
-    if (!row) return null;
-
-    return this.poolRepo.create({
-      id: row.id,
-      contractPoolId: row.contract_pool_id,
-      title: row.title,
-      description: row.description,
-      category: row.category,
-      creatorWallet: row.creator_wallet,
-      status: row.status,
-      goal: String(row.goal),
-      raised: String(row.raised),
-      imageUrl: row.image_url,
-      createdAt: row.created_at,
-      updatedAt: row.updated_at,
-    });
+  async setRaised(
+    contractPoolId: string,
+    total: string,
+  ): Promise<Pool | null> {
+    const pool = await this.poolRepo.findOne({ where: { contractPoolId } });
+    if (!pool) return null;
+    pool.raised = total;
+    return this.poolRepo.save(pool);
   }
 
-  buildWithdrawTx(pool: Pool): { unsignedXdr: string; poolId: string } {
-    // TODO: replace with real Stellar transaction build calling contract.withdraw (#657)
-    return { unsignedXdr: 'placeholder_xdr', poolId: pool.contractPoolId };
+  /**
+   * Decrements the pool's raised total by the given refunded amount.
+   * Uses saturating subtraction so the total never goes below zero.
+   * @param contractPoolId The pool's on-chain id.
+   * @param amount The refunded amount (as a numeric string).
+   * @returns The updated pool, or `null` if the pool is unknown.
+   */
+  async decrementRaised(
+    contractPoolId: string,
+    amount: string,
+  ): Promise<Pool | null> {
+    const pool = await this.poolRepo.findOne({ where: { contractPoolId } });
+    if (!pool) return null;
+
+    const currentRaised = BigInt(pool.raised || '0');
+    const refundAmount = BigInt(amount);
+    const newRaised =
+      currentRaised > refundAmount ? currentRaised - refundAmount : 0n;
+    pool.raised = newRaised.toString();
+
+    return this.poolRepo.save(pool);
   }
 
-  buildClosePoolTx(pool: Pool): { unsignedXdr: string } {
+  async buildWithdrawTx(
+    pool: Pool,
+  ): Promise<{ unsignedXdr: string; poolId: string }> {
+    const tokenAddress = pool.tokenAddress ?? this.stellar.tokenAddress;
+    const unsignedXdr = await this.contractService.buildWithdrawTransaction(
+      pool.creatorWallet,
+      parseInt(pool.contractPoolId, 10),
+      tokenAddress,
+    );
+    return { unsignedXdr, poolId: pool.contractPoolId };
+  }
+
+  async buildClosePoolTx(pool: Pool): Promise<{ unsignedXdr: string }> {
     const poolIdNum = parseInt(pool.contractPoolId, 10);
-    const unsignedXdr = this.contractService.buildClosePoolTransaction(
+    const unsignedXdr = await this.contractService.buildClosePoolTransaction(
       pool.creatorWallet,
       poolIdNum,
     );
     return { unsignedXdr };
+  }
+
+  async buildRefundTx(
+    pool: Pool,
+    donor: string,
+  ): Promise<{ unsignedXdr: string; poolId: string }> {
+    const tokenAddress = pool.tokenAddress ?? this.stellar.tokenAddress;
+    const unsignedXdr = await this.contractService.buildRefundTransaction(
+      donor,
+      parseInt(pool.contractPoolId, 10),
+      tokenAddress,
+    );
+    return { unsignedXdr, poolId: pool.contractPoolId };
+  }
+
+  /**
+   * Builds an unsigned `donate_with_token` invocation for a pool.
+   *
+   * The token is taken from the pool when it carries one, otherwise the
+   * configured `TOKEN_ADDRESS` is used. The donor is the authenticated wallet
+   * that will sign the returned XDR.
+   * @param pool The pool being donated to.
+   * @param donor The authenticated donor's wallet address.
+   * @param amount The donation amount as a string (i128).
+   * @returns The prepared unsigned XDR and the pool's on-chain id.
+   */
+  async buildDonateTx(
+    pool: Pool,
+    donor: string,
+    amount: string,
+  ): Promise<{ unsignedXdr: string; poolId: string }> {
+    const tokenAddress = pool.tokenAddress ?? this.stellar.tokenAddress;
+    const unsignedXdr = await this.contractService.buildDonateTransaction(
+      donor,
+      parseInt(pool.contractPoolId, 10),
+      amount,
+      tokenAddress,
+    );
+    return { unsignedXdr, poolId: pool.contractPoolId };
   }
 }

@@ -3,7 +3,8 @@ import { persist } from 'zustand/middleware';
 import { apiClient } from '@/lib/api-client';
 import { parseApiError } from '@/lib/errors';
 
-export type PoolStatus = 'Active' | 'Completed';
+export type PoolStatus =
+  'Active' | 'Paused' | 'Completed' | 'Cancelled' | 'Disbursed' | 'Closed';
 export type SortOption = 'newest' | 'most_raised' | 'goal_low';
 
 export interface Pool {
@@ -17,6 +18,8 @@ export interface Pool {
   imageColor: string;
   creator?: string;
   createdAt?: string;
+  tokenAddress?: string;
+  donorCount?: number;
 }
 
 interface PoolFilters {
@@ -83,7 +86,10 @@ export const usePoolsStore = create<PoolsState>()(
           const mergedFilters = { ...currentFilters, ...filters };
 
           // Build params object for API request
-          const params: Record<string, string | number | boolean | string[] | undefined> = {};
+          const params: Record<
+            string,
+            string | number | boolean | string[] | undefined
+          > = {};
           if (mergedFilters.search) params.search = mergedFilters.search;
           if (mergedFilters.categories.length > 0)
             params.categories = mergedFilters.categories;
@@ -164,6 +170,7 @@ export const usePoolsStore = create<PoolsState>()(
 
       clearFilters: () => set({ filters: DEFAULT_FILTERS }),
 
+      // TODO(#1747): send filters/sort to the server and sync them to the URL
       filteredPools: () => {
         const { pools, filters, sortBy } = get();
         const filtered = pools.filter((pool) => {

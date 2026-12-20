@@ -1,0 +1,36 @@
+{
+  "name": "@nevo/contract-client",
+  "version": "0.0.0",
+  "description": "Generated TypeScript bindings for the Nevo Soroban contract. Regenerate with scripts/generate-contract-bindings.sh.",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/cjs/index.js",
+  "module": "./dist/esm/index.js",
+  "types": "./dist/esm/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/esm/index.d.ts",
+      "import": "./dist/esm/index.js",
+      "require": "./dist/cjs/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "src"
+  ],
+  "scripts": {
+    "build": "npm run build:esm && npm run build:cjs",
+    "prepare": "npm run build",
+    "generate": "bash ../../scripts/generate-contract-bindings.sh",
+    "check": "bash ../../scripts/generate-contract-bindings.sh && git diff --exit-code -- .",
+    "build:esm": "tsc -p tsconfig.esm.json",
+    "build:cjs": "rm -rf .cjs-src && mkdir .cjs-src && cp src/index.ts .cjs-src/index.ts && echo '{\"type\":\"commonjs\"}' > .cjs-src/package.json && tsc -p tsconfig.cjs.json && echo '{\"type\":\"commonjs\"}' > dist/cjs/package.json && rm -rf .cjs-src"
+  },
+  "dependencies": {
+    "@stellar/stellar-sdk": ">=14.5.0",
+    "buffer": "6.0.3"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.2"
+  }
+}

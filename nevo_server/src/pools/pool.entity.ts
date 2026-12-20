@@ -9,7 +9,11 @@ import {
 
 export enum PoolStatus {
   Active = 'Active',
+  Paused = 'Paused',
   Completed = 'Completed',
+  Cancelled = 'Cancelled',
+  Disbursed = 'Disbursed',
+  Closed = 'Closed',
 }
 
 @Entity('pools')
@@ -43,14 +47,31 @@ export class Pool {
   })
   status: PoolStatus;
 
-  @Column({ type: 'bigint' })
+  @Column({ type: 'numeric', precision: 39, scale: 0 })
   goal: string;
 
-  @Column({ type: 'bigint', default: 0 })
+  @Column({ type: 'numeric', precision: 39, scale: 0, default: 0 })
   raised: string;
 
   @Column({ name: 'image_url', type: 'varchar', length: 2048, nullable: true })
   imageUrl: string | null;
+
+  @Column({
+    name: 'application_deadline',
+    type: 'numeric',
+    precision: 20,
+    scale: 0,
+    nullable: true,
+  })
+  applicationDeadline: string | null;
+
+  @Column({
+    name: 'token_address',
+    type: 'varchar',
+    length: 56,
+    nullable: true,
+  })
+  tokenAddress: string | null;
 
   @Index()
   @CreateDateColumn({ name: 'created_at' })

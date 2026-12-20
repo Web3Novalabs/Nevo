@@ -19,15 +19,18 @@ import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 
 describe('DonatePoolDto (POST /pools/:id/donate body contract)', () => {
   let app: INestApplication;
-  let buildDonateTransaction: jest.Mock;
+  let buildDonateTx: jest.Mock;
   let findByContractId: jest.Mock;
 
   const POOL_ID = '1';
 
   beforeEach(async () => {
-    buildDonateTransaction = jest
+    buildDonateTx = jest
       .fn()
-      .mockReturnValue('unsigned-xdr-string');
+      .mockResolvedValue({
+        unsignedXdr: 'unsigned-xdr-string',
+        poolId: POOL_ID,
+      });
     findByContractId = jest
       .fn()
       .mockResolvedValue({ id: POOL_ID, creatorWallet: 'GWALLET' });
@@ -39,6 +42,7 @@ describe('DonatePoolDto (POST /pools/:id/donate body contract)', () => {
           provide: PoolsService,
           useValue: {
             findByContractId,
+            buildDonateTx,
             create: jest.fn(),
             findAll: jest.fn(),
             findOneMerged: jest.fn(),
@@ -49,7 +53,7 @@ describe('DonatePoolDto (POST /pools/:id/donate body contract)', () => {
         },
         {
           provide: ContractService,
-          useValue: { buildDonateTransaction },
+          useValue: {},
         },
       ],
     })
@@ -86,7 +90,7 @@ describe('DonatePoolDto (POST /pools/:id/donate body contract)', () => {
       .send({ amount: '10000000' })
       .expect(201);
 
-    expect(buildDonateTransaction).toHaveBeenCalled();
+    expect(buildDonateTx).toHaveBeenCalled();
   });
 
   it('rejects a missing amount with 400', async () => {
@@ -95,7 +99,7 @@ describe('DonatePoolDto (POST /pools/:id/donate body contract)', () => {
       .send({})
       .expect(400);
 
-    expect(buildDonateTransaction).not.toHaveBeenCalled();
+    expect(buildDonateTx).not.toHaveBeenCalled();
   });
 
   it('rejects a non-numeric amount string with 400', async () => {
@@ -104,24 +108,42 @@ describe('DonatePoolDto (POST /pools/:id/donate body contract)', () => {
       .send({ amount: 'not-a-number' })
       .expect(400);
 
-    expect(buildDonateTransaction).not.toHaveBeenCalled();
+    expect(buildDonateTx).not.toHaveBeenCalled();
   });
 
-  it('rejects an empty amount string with 400', async () => {
+  it('3. rejects zero amount with 400 (Out-of-range)', async () => {
+    await request(app.getHttpServer())
+      .post(`/pools/${POOL_ID}/donate`)
+      .send({ amount: '0' })
+      .expect(400);
+
+    expect(buildDonateTx).not.toHaveBeenCalled();
+  });
+
+  it('3. rejects negative amount with 400 (Out-of-range)', async () => {
+    await request(app.getHttpServer())
+      .post(`/pools/${POOL_ID}/donate`)
+      .send({ amount: '-10' })
+      .expect(400);
+
+    expect(buildDonateTx).not.toHaveBeenCalled();
+  });
+
+  it('1. rejects an empty amount string with 400 (Null/empty parameters handled)', async () => {
     await request(app.getHttpServer())
       .post(`/pools/${POOL_ID}/donate`)
       .send({ amount: '' })
       .expect(400);
 
-    expect(buildDonateTransaction).not.toHaveBeenCalled();
+    expect(buildDonateTx).not.toHaveBeenCalled();
   });
 
-  it('rejects unknown extra fields under forbidNonWhitelisted with 400', async () => {
+  it('5. rejects unknown extra fields under forbidNonWhitelisted with 400 (Parameter combinations validated)', async () => {
     await request(app.getHttpServer())
       .post(`/pools/${POOL_ID}/donate`)
       .send({ amount: '10000000', extra: 'field' })
       .expect(400);
 
-    expect(buildDonateTransaction).not.toHaveBeenCalled();
+    expect(buildDonateTx).not.toHaveBeenCalled();
   });
 });

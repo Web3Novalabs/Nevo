@@ -35,7 +35,7 @@ fn test_failed_transfer_does_not_corrupt_pool_state() {
         &creator,
         &String::from_str(&env, "Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
@@ -52,7 +52,7 @@ fn test_failed_transfer_does_not_corrupt_pool_state() {
     );
     assert_eq!(
         client.get_contribution(&pool_id, &donor),
-        0u128,
+        0i128,
         "Donor contribution must not be recorded for a failed transfer"
     );
     assert_eq!(
@@ -60,11 +60,70 @@ fn test_failed_transfer_does_not_corrupt_pool_state() {
         100i128,
         "Donor balance must be intact after a failed transfer"
     );
+    assert_eq!(
+        token::Client::new(&env, &token).balance(&contract_id),
+        0i128,
+        "A failed transfer must not partially credit the contract"
+    );
+}
+
+/// An undeployed address or a non-token contract must fail without changing pool state.
+#[test]
+fn test_invalid_token_contract_fails_without_state_change() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let contract_id = env.register(Contract, ());
+    let client = ContractClient::new(&env, &contract_id);
+
+    let creator = Address::generate(&env);
+    let donor = Address::generate(&env);
+    let pool_id = client.create_pool(
+        &creator,
+        &String::from_str(&env, "Pool"),
+        &String::from_str(&env, "Test"),
+        &1_000_000_000i128,
+        &100_000u64,
+    );
+
+    let undeployed_address = Address::generate(&env);
+    let result = client.try_donate_with_token(&pool_id, &donor, &undeployed_address, &1_000i128);
+    assert!(result.is_err(), "An undeployed token address must fail");
+
+    let non_token_contract = env.register(Contract, ());
+    let result = client.try_donate_with_token(&pool_id, &donor, &non_token_contract, &1_000i128);
+    assert!(result.is_err(), "A contract without the token interface must fail");
+    assert_eq!(client.get_pool(&pool_id).3, 0i128);
+    assert_eq!(client.get_contribution(&pool_id, &donor), 0i128);
+}
+
+/// A configured token mismatch returns the contract's explicit transfer error.
+#[test]
+#[should_panic(expected = "Error(Contract, #28)")]
+fn test_configured_token_mismatch_returns_clear_error() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let contract_id = env.register(Contract, ());
+    let client = ContractClient::new(&env, &contract_id);
+
+    let creator = Address::generate(&env);
+    let donor = Address::generate(&env);
+    let configured_token = create_token(&env, 1_000i128, &donor);
+    let supplied_token = create_token(&env, 1_000i128, &donor);
+    let pool_id = client.create_pool(
+        &creator,
+        &String::from_str(&env, "Pool"),
+        &String::from_str(&env, "Test"),
+        &1_000_000_000i128,
+        &100_000u64,
+    );
+
+    client.set_pool_token(&pool_id, &configured_token);
+    client.donate_with_token(&pool_id, &donor, &supplied_token, &100i128);
 }
 
 /// A zero or negative donation is rejected before any transfer is attempted.
 #[test]
-#[should_panic(expected = "InvalidAmount")]
+#[should_panic(expected = "Error(Contract, #27)")]
 fn test_negative_donation_amount_rejected() {
     let env = Env::default();
     env.mock_all_auths();
@@ -79,7 +138,7 @@ fn test_negative_donation_amount_rejected() {
         &creator,
         &String::from_str(&env, "Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
@@ -118,7 +177,7 @@ fn test_withdraw_unallocated_funds_with_no_surplus_fails() {
         &creator,
         &String::from_str(&env, "Empty Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
@@ -127,27 +186,32 @@ fn test_withdraw_unallocated_funds_with_no_surplus_fails() {
 
 /// A student cannot claim more than the pool has collected.
 #[test]
-#[should_panic(expected = "Overdraw attempt")]
+#[should_panic(expected = "Error(Contract, #26)")]
 fn test_claim_beyond_collected_funds_fails() {
     let env = Env::default();
     env.mock_all_auths();
     let contract_id = env.register(Contract, ());
     let client = ContractClient::new(&env, &contract_id);
 
+    let admin = Address::generate(&env);
+    client.set_admin(&admin);
     let creator = Address::generate(&env);
+    client.register_school(&creator, &BytesN::from_array(&env, &[0u8; 32]));
     let donor = Address::generate(&env);
     let student = Address::generate(&env);
     let token = create_token(&env, 1_000i128, &donor);
 
-    let pool_id = client.create_pool(
+    let pool_id = client.create_pool_for_school(
         &creator,
         &String::from_str(&env, "Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
+        &creator,
         &100_000u64,
     );
     client.donate_with_token(&pool_id, &donor, &token, &1_000i128);
-    client.set_application_status(&pool_id, &student, &String::from_str(&env, "Approved"));
+    client.apply_to_pool(&pool_id, &student, &String::from_str(&env, "application"));
+    client.set_application_status(&creator, &pool_id, &student, &ApplicationStatus::Approved);
 
     // Pool holds 1_000; claiming 5_000 must be rejected.
     client.claim_funds(&student, &pool_id, &5_000i128, &token);

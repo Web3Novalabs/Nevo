@@ -7,12 +7,17 @@
   "license": "UNLICENSED",
   "scripts": {
     "build": "nest build",
+    "backfill:pool-tokens": "ts-node -r tsconfig-paths/register ./scripts/backfill-pool-tokens.ts",
+    "generate:openapi": "ts-node -r tsconfig-paths/register ./scripts/generate-openapi.ts",
+    "generate:contract-bindings": "npm --prefix ../packages/nevo-contract-client run generate",
+    "check:contract-bindings": "npm --prefix ../packages/nevo-contract-client run check",
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
     "start": "nest start",
     "start:dev": "nest start --watch",
     "start:debug": "nest start --debug --watch",
     "start:prod": "node dist/main",
-    "lint": "eslint \"{src,apps,libs,test}/**/*.ts\" --fix",
+    "lint": "eslint \"{src,apps,libs,test}/**/*.ts\"",
+    "lint:fix": "eslint \"{src,apps,libs,test}/**/*.ts\" --fix",
     "test": "jest",
     "test:watch": "jest --watch",
     "test:cov": "jest --coverage",
@@ -20,16 +25,18 @@
     "test:e2e": "jest --config ./test/jest-e2e.json",
     "migration:generate": "ts-node -r tsconfig-paths/register ./node_modules/typeorm/cli.js migration:generate -d src/data-source.ts",
     "migration:run": "ts-node -r tsconfig-paths/register ./node_modules/typeorm/cli.js migration:run -d src/data-source.ts",
-    "migration:revert": "ts-node -r tsconfig-paths/register ./node_modules/typeorm/cli.js migration:revert -d src/data-source.ts"
+    "migration:revert": "ts-node -r tsconfig-paths/register ./node_modules/typeorm/cli.js migration:revert -d src/data-source.ts",
+    "export:openapi": "ts-node -r tsconfig-paths/register ./scripts/generate-openapi.ts"
   },
   "dependencies": {
+    "@nevo/contract-client": "file:../packages/nevo-contract-client",
     "@nestjs/common": "^11.0.1",
     "@nestjs/config": "^4.0.4",
     "@nestjs/core": "^11.1.28",
     "@nestjs/jwt": "^11.0.2",
     "@nestjs/passport": "^11.0.5",
     "@nestjs/platform-express": "^11.2.1",
-    "@nestjs/schedule": "^5.0.1",
+    "@nestjs/schedule": "^12.0.1",
     "@nestjs/swagger": "^11.4.6",
     "@nestjs/throttler": "^6.4.0",
     "@nestjs/typeorm": "^11.0.2",
@@ -43,10 +50,10 @@
     "pg": "^8.22.0",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1",
-    "typeorm": "^0.3.30"
+    "typeorm": "^1.1.1"
   },
   "devDependencies": {
-    "@eslint/eslintrc": "^3.2.0",
+    "@eslint/eslintrc": "^3.3.7",
     "@eslint/js": "^9.18.0",
     "@nestjs/cli": "^11.0.24",
     "@nestjs/schematics": "^11.0.0",
@@ -55,12 +62,12 @@
     "@types/jest": "^30.0.0",
     "@types/node": "^24.0.0",
     "@types/passport-jwt": "^4.0.1",
-    "@types/supertest": "^7.0.0",
+    "@types/supertest": "^7.2.1",
     "eslint": "^10.9.0",
     "eslint-config-prettier": "^10.0.1",
     "eslint-plugin-prettier": "^5.2.2",
     "globals": "^17.0.0",
-    "jest": "^30.0.0",
+    "jest": "^30.5.2",
     "prettier": "^3.9.6",
     "source-map-support": "^0.5.21",
     "sql.js": "^1.14.1",
@@ -84,21 +91,19 @@
       "^.+\\.(t|j)s$": [
         "ts-jest",
         {
-          "useESM": true
+          "tsconfig": "<rootDir>/../tsconfig.jest.json"
         }
       ]
     },
-    "extensionsToTreatAsEsm": [
-      ".ts"
-    ],
     "transformIgnorePatterns": [
-      "/node_modules/(?!(@stellar/stellar-sdk|@noble/.*|uint8array-extras)/)"
+      "/node_modules/(?!(@nestjs/schedule|@stellar/stellar-sdk|@noble/.*|uint8array-extras)/)"
     ],
     "moduleNameMapper": {
       "^(\\.\\.?/.*)\\.js$": "$1"
     },
     "collectCoverageFrom": [
-      "**/*.(t|j)s"
+      "**/*.ts",
+      "!**/*.spec.ts"
     ],
     "coverageDirectory": "../coverage",
     "testEnvironment": "node"

@@ -1,25 +1,66 @@
-const TOKEN_KEY = 'nevo_jwt';
+interface JwtPayload {
+  exp?: number;
+  [key: string]: unknown;
+}
 
-export function getToken(): string | null {
-  if (typeof window === 'undefined') {
+function decodeBase64Url(input: string): string | null {
+  if (typeof atob === 'undefined') {
     return null;
   }
 
-  return window.localStorage.getItem(TOKEN_KEY);
+  try {
+    const base64 = input.replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=');
+    return atob(padded);
+  } catch {
+    return null;
+  }
 }
 
-export function setToken(token: string): void {
-  if (typeof window === 'undefined') {
-    return;
+export function decodeTokenPayload(token: string | null): JwtPayload | null {
+  if (!token) {
+    return null;
   }
 
-  window.localStorage.setItem(TOKEN_KEY, token);
+  const parts = token.split('.');
+  if (parts.length < 2) {
+    return null;
+  }
+
+  const decoded = decodeBase64Url(parts[1]);
+  if (decoded === null) {
+    return null;
+  }
+
+  try {
+    const payload = JSON.parse(decoded);
+    if (payload && typeof payload === 'object') {
+      return payload as JwtPayload;
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 
-export function clearToken(): void {
-  if (typeof window === 'undefined') {
-    return;
+export function getTokenExpiryMs(token: string | null): number | null {
+  const payload = decodeTokenPayload(token);
+  if (!payload || typeof payload.exp !== 'number' || !Number.isFinite(payload.exp)) {
+    return null;
   }
 
-  window.localStorage.removeItem(TOKEN_KEY);
+  return payload.exp * 1000;
+}
+
+export function isTokenExpired(token: string | null, now: number = Date.now()): boolean {
+  if (!token) {
+    return true;
+  }
+
+  const expiryMs = getTokenExpiryMs(token);
+  if (expiryMs === null) {
+    return false;
+  }
+
+  return expiryMs <= now;
 }
