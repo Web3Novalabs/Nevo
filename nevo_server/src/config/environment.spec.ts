@@ -1,4 +1,4 @@
-import { parseTrustProxy, validateEnvironment } from './environment';
+import { parseTrustProxy, shouldEnableSwagger, validateEnvironment } from './environment';
 
 const required = {
   CONTRACT_ID: 'configured-contract',
@@ -64,5 +64,18 @@ describe('parseTrustProxy', () => {
   it('rejects invalid and unrestricted settings', () => {
     expect(() => parseTrustProxy('10.0.0.0/33')).toThrow(/TRUST_PROXY/);
     expect(() => parseTrustProxy('true')).toThrow(/TRUST_PROXY/);
+  });
+});
+
+describe('shouldEnableSwagger', () => {
+  it.each([
+    [undefined, undefined, true],
+    ['development', undefined, true],
+    ['production', undefined, false],
+    ['production', 'false', false],
+    ['production', 'TRUE', false],
+    ['production', 'true', true],
+  ])('checks NODE_ENV=%s and SWAGGER_ENABLED=%s', (env, toggle, expected) => {
+    expect(shouldEnableSwagger(env, toggle)).toBe(expected);
   });
 });

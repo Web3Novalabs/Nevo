@@ -151,6 +151,8 @@ Endpoints (JWT + admin required; non-admins get `403`):
   "totalRaised": [{ "asset": "XLM", "amount": "1500000000" }],
   "activePools": 12,
   "completedPools": 4,
+  "poolsByStatus": {"Active": 12, "Paused": 0, "Completed": 4, "Cancelled": 0, "Disbursed": 3, "Closed": 1},
+  "fundedPools": 7,
   "uniqueDonors": 87
 }
 ```
