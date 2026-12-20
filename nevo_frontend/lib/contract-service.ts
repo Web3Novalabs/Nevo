@@ -169,7 +169,8 @@ class ContractService {
     creator: string,
     title: string,
     description: string,
-    goal: bigint
+    goal: bigint,
+    applicationDeadline: bigint = BigInt(0)
   ): Promise<string> {
     const account = await this.server.getAccount(creator);
     const tx = new TransactionBuilder(account, {
@@ -182,7 +183,8 @@ class ContractService {
           addressScVal(creator),
           nativeToScVal(title, { type: 'string' }),
           nativeToScVal(description, { type: 'string' }),
-          nativeToScVal(toI128(goal, 'goal'), { type: 'i128' })
+          nativeToScVal(toI128(goal, 'goal'), { type: 'i128' }),
+          nativeToScVal(applicationDeadline, { type: 'u64' })
         )
       )
       .setTimeout(TX_TIMEOUT)

@@ -48,10 +48,7 @@ export type ApiQueryParams<
 /* eslint-enable @typescript-eslint/no-explicit-any */
 
 export interface RequestConfig extends Omit<RequestInit, 'method' | 'body'> {
-  params?: Record<
-    string,
-    string | number | boolean | string[] | undefined
-  >;
+  params?: Record<string, string | number | boolean | string[] | undefined>;
   timeout?: number;
   retries?: number;
   retryDelay?: number;
@@ -231,10 +228,7 @@ export class ApiClient {
 
   private buildUrl(
     endpoint: string,
-    params?: Record<
-    string,
-    string | number | boolean | string[] | undefined
-  >
+    params?: Record<string, string | number | boolean | string[] | undefined>
   ) {
     let url = `${this.baseURL}${endpoint}`;
 
@@ -624,9 +618,13 @@ apiClient.addResponseInterceptor((response) => {
 export function updateProfile(
   displayName: string
 ): Promise<ApiResponseBody<'/users/me', 'patch'>> {
-  return apiClient.typedPatch('/users/me', { displayName }, {
-    requireAuth: true,
-  });
+  return apiClient.typedPatch(
+    '/users/me',
+    { displayName },
+    {
+      requireAuth: true,
+    }
+  );
 }
 
 export type CreatePoolPayload = ApiRequestBody<'/pools', 'post'>;
@@ -634,20 +632,20 @@ export type CreatePoolPayload = ApiRequestBody<'/pools', 'post'>;
 export type CreatePoolResponse = ApiResponseBody<'/pools', 'post'>;
 
 export function fetchMyDonations(
-  limit?: number
+  params: {
+    page?: number;
+    limit?: number;
+  } = {}
 ): Promise<PaginatedResponse<ApiDonation>> {
   return apiClient.typedGet('/users/me/donations', {
-    params: { limit },
+    params,
     requireAuth: true,
   });
 }
 
 export function fetchPoolDonations(
   poolId: string | number,
-  params?: Record<
-    string,
-    string | number | boolean | string[] | undefined
-  >
+  params?: Record<string, string | number | boolean | string[] | undefined>
 ): Promise<PaginatedResponse<ApiDonation>> {
   return apiClient.get<PaginatedResponse<ApiDonation>>(
     `/pools/${poolId}/donations`,
@@ -735,7 +733,11 @@ export function donate(
 export function submitSignedXdr(
   xdr: string
 ): Promise<ApiResponseBody<'/transactions/submit', 'post'>> {
-  return apiClient.typedPost('/transactions/submit', { xdr }, { requireAuth: true });
+  return apiClient.typedPost(
+    '/transactions/submit',
+    { xdr },
+    { requireAuth: true }
+  );
 }
 
 export function verifyAuthSignature(
@@ -752,9 +754,7 @@ export function verifyAuthSignature(
 
 export type AuthChallenge = ApiResponseBody<'/auth/challenge', 'get'>;
 
-export function fetchAuthChallenge(
-  publicKey: string
-): Promise<AuthChallenge> {
+export function fetchAuthChallenge(publicKey: string): Promise<AuthChallenge> {
   return apiClient.typedGet('/auth/challenge', {
     params: { publicKey },
     requireAuth: false,
@@ -764,10 +764,10 @@ export function fetchAuthChallenge(
 
 // ─── Pool comments ──────────────────────────────────────────────────────────
 
-export type PoolComment = ApiResponseBody<'/pools/{id}/comments', 'get'> extends
-  (infer Item)[]
-  ? Item
-  : never;
+export type PoolComment =
+  ApiResponseBody<'/pools/{id}/comments', 'get'> extends (infer Item)[]
+    ? Item
+    : never;
 
 export type CreateCommentPayload = ApiRequestBody<
   '/pools/{id}/comments',

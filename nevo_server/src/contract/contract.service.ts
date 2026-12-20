@@ -92,14 +92,13 @@ export class ContractService {
     const { creator, title, description, goal, applicationDeadline } = params;
     return this.buildTransaction(
       creator,
-      this.contract.call(
-        'create_pool',
-        nativeToScVal(creator, { type: 'address' }),
-        nativeToScVal(title, { type: 'string' }),
-        nativeToScVal(description, { type: 'string' }),
-        nativeToScVal(this.parseAmount(goal), { type: 'i128' }),
-        nativeToScVal(BigInt(applicationDeadline), { type: 'u64' }),
-      ),
+      this.client.create_pool({
+        creator,
+        title,
+        description,
+        goal: this.parseAmount(goal),
+        application_deadline: BigInt(applicationDeadline),
+      }),
     );
   }
 

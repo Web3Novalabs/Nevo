@@ -1004,35 +1004,33 @@ impl Contract {
 
     // ─── Pool Management ─────────────────────────────────────────────────────
 
-    /// Create a new donation / sponsorship pool.
+    /// Internal pool creation helper.
     ///
-    /// # Authorization
-    /// This function does **not** require the `creator` address to authorize the
-    /// call (`creator.require_auth()` is never called). Any address can create
-    /// a pool "as" any other address. For authorization, use
-    /// [`create_pool_for_school`] which validates that the caller is authorized.
-    pub fn create_pool(
-        env: Env,
-        creator: Address,
-        title: String,
-        description: String,
+    /// Callers must already have checked `require_not_paused(&env)` and
+    /// `creator.require_auth()`, and collected any creation fee via
+    /// [`charge_creation_fee`].
+    fn create_pool_internal(
+        env: &Env,
+        creator: &Address,
+        title: &String,
+        description: &String,
         goal: i128,
         application_deadline: u64,
     ) -> u32 {
-        validation::validate_pool_input(&env, &title, &description, goal, application_deadline);
+        validation::validate_pool_input(env, title, description, goal, application_deadline);
 
-        let pool_count_key = Symbol::new(&env, POOL_COUNT);
+        let pool_count_key = Symbol::new(env, POOL_COUNT);
         let mut pool_count: u32 = env
             .storage()
             .instance()
             .get::<_, u32>(&pool_count_key)
             .unwrap_or(0);
 
-        let pool_id = validation::checked_increment(&env, pool_count);
+        let pool_id = validation::checked_increment(env, pool_count);
         pool_count = pool_id;
 
-        let metadata_key = (Symbol::new(&env, "metadata"), pool_id);
-        put_persistent(&env, &metadata_key, &(title.clone(), description.clone()));
+        let metadata_key = (Symbol::new(env, "metadata"), pool_id);
+        put_persistent(env, &metadata_key, &(title.clone(), description.clone()));
 
         let pool = Pool {
             sponsor: creator.clone(),
@@ -1044,10 +1042,10 @@ impl Contract {
             last_donation_at: 0u64,
         };
 
-        put_persistent(&env, &pool_id, &pool);
+        put_persistent(env, &pool_id, &pool);
 
         env.storage().instance().set(&pool_count_key, &pool_count);
-        extend_instance_ttl(&env);
+        extend_instance_ttl(env);
 
         // Emit pool creation event
         env.events().publish(
@@ -1061,6 +1059,61 @@ impl Contract {
         );
 
         pool_id
+    }
+
+    /// Charge the configured creation fee (if > 0) in the configured
+    /// crowdfunding token.
+    ///
+    /// If `expected_token` is `Some(tok)` (from legacy `*_with_fee` aliases),
+    /// it must match the configured crowdfunding token when `fee > 0`.
+    fn charge_creation_fee(env: &Env, creator: &Address, expected_token: Option<&Address>) {
+        let fee = Self::get_creation_fee(env.clone());
+        if fee > 0 {
+            let token_key = Symbol::new(env, CROWDFUNDING_TOKEN_KEY);
+            let crowdfunding_token: Address = get_instance_or_legacy::<_, Address>(env, &token_key)
+                .unwrap_or_else(|| env.panic_with_error(ContractError::CrowdfundingTokenNotSet));
+
+            if let Some(fee_token) = expected_token {
+                if *fee_token != crowdfunding_token {
+                    env.panic_with_error(ContractError::InvalidTokenAddress);
+                }
+            }
+
+            let token_client = token::Client::new(env, &crowdfunding_token);
+            token_client.transfer(creator, &env.current_contract_address(), &fee);
+
+            accrue_protocol_fee(env, &crowdfunding_token, fee);
+            let unclaimed_key = Symbol::new(env, UNCLAIMED_FEES);
+            let current_unclaimed: i128 =
+                get_instance_or_legacy::<_, i128>(env, &unclaimed_key).unwrap_or(0);
+            put_instance_migrating(
+                env,
+                &unclaimed_key,
+                &validation::checked_add_amount(env, current_unclaimed, fee),
+            );
+
+            env.events().publish((FEE_PAID,), (creator.clone(), fee));
+        }
+    }
+
+    /// Create a new donation / sponsorship pool.
+    ///
+    /// # Authorization
+    /// Requires `creator` to authorize the call (`creator.require_auth()`).
+    /// Always charges the configured creation fee (if > 0) in the configured
+    /// crowdfunding token.
+    pub fn create_pool(
+        env: Env,
+        creator: Address,
+        title: String,
+        description: String,
+        goal: i128,
+        application_deadline: u64,
+    ) -> u32 {
+        require_not_paused(&env);
+        creator.require_auth();
+        Self::charge_creation_fee(&env, &creator, None);
+        Self::create_pool_internal(&env, &creator, &title, &description, goal, application_deadline)
     }
 
     /// Create a new sponsorship pool linked to a registered school.
@@ -1093,11 +1146,12 @@ impl Contract {
             env.panic_with_error(ContractError::SchoolNotRegistered);
         }
 
-        let pool_id = Self::create_pool(
-            env.clone(),
-            creator,
-            title,
-            description,
+        Self::charge_creation_fee(&env, &creator, None);
+        let pool_id = Self::create_pool_internal(
+            &env,
+            &creator,
+            &title,
+            &description,
             goal,
             application_deadline,
         );
@@ -3281,6 +3335,11 @@ impl Contract {
     ///   crowdfunding token is configured
     /// - `ContractError::InvalidTokenAddress` if a fee is due and `fee_token` is
     ///   not the crowdfunding token
+    /// Deprecated alias for [`Contract::create_pool`].
+    ///
+    /// Kept for backwards compatibility; validates `fee_token` against the
+    /// configured crowdfunding token when a fee is due and routes through the
+    /// shared internal pool creator.
     pub fn create_pool_with_fee(
         env: Env,
         creator: Address,
@@ -3292,37 +3351,8 @@ impl Contract {
     ) -> u32 {
         require_not_paused(&env);
         creator.require_auth();
-
-        let fee = Self::get_creation_fee(env.clone());
-        if fee > 0 {
-            let crowdfunding_token: Address = env
-                .storage()
-                .persistent()
-                .get(&Symbol::new(&env, CROWDFUNDING_TOKEN_KEY))
-                .unwrap_or_else(|| env.panic_with_error(ContractError::CrowdfundingTokenNotSet));
-            if fee_token != crowdfunding_token {
-                env.panic_with_error(ContractError::InvalidTokenAddress);
-            }
-
-            let token_client = token::Client::new(&env, &fee_token);
-            token_client.transfer(&creator, &env.current_contract_address(), &fee);
-
-            accrue_protocol_fee(&env, &fee_token, fee);
-            // Accumulate unclaimed fees
-            let unclaimed_key = Symbol::new(&env, UNCLAIMED_FEES);
-            let current_unclaimed: i128 =
-                get_instance_or_legacy::<_, i128>(&env, &unclaimed_key).unwrap_or(0);
-            put_instance_migrating(
-                &env,
-                &unclaimed_key,
-                &validation::checked_add_amount(&env, current_unclaimed, fee),
-            );
-
-            // Emit fee payment event
-            env.events().publish((FEE_PAID,), (creator.clone(), fee));
-        }
-
-        Self::create_pool(env, creator, title, description, goal, application_deadline)
+        Self::charge_creation_fee(&env, &creator, Some(&fee_token));
+        Self::create_pool_internal(&env, &creator, &title, &description, goal, application_deadline)
     }
 
     /// Alias for `create_pool_with_fee`.
@@ -3678,6 +3708,8 @@ mod test_pool_disbursement_safety;
 mod test_pool_retrieval;
 mod test_campaign_lifecycle;
 mod test_withdraw;
+#[cfg(test)]
+mod test_issue_1804_create_pool_auth_fee;
 mod test_emergency_withdraw_guards;
 #[cfg(test)]
 mod test_register_school;
@@ -3722,3 +3754,5 @@ mod test_timestamp_edge_cases;
 mod test_token_transfer_errors;
 #[cfg(test)]
 mod test_withdraw;
+#[cfg(test)]
+mod test_issue_1804_create_pool_auth_fee;

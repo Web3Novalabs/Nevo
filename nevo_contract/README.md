@@ -324,15 +324,17 @@ Checks if a school is registered in the system.
 
 #### `create_pool(env, creator, title, description, goal, application_deadline) -> u32`
 Creates a new donation pool.
+- **Authorization**: Requires `creator` to sign (`creator.require_auth()`).
+- **Fee**: Always charges the configured creation fee (if > 0) in the configured crowdfunding token (`set_crowdfunding_token`).
 - **Returns**: Pool ID
 - **Constraints**: Description must be ≤ 500 characters; `application_deadline` is a ledger sequence
-- **Events**: Emits `POOL_CREATED` event with creator, goal, title, and description
+- **Events**: Emits `FEE_PAID` (if fee > 0) and `POOL_CREATED` event with creator, goal, title, and description
 
 #### `create_pool_for_school(env, creator, title, description, goal, school, application_deadline) -> u32`
-Creates a pool linked to a registered school.
-- **Authorization**: Requires creator to sign
-- **Errors**: `SchoolNotRegistered`
-- **Events**: Emits `POOL_CREATED` event and links school
+Creates a pool linked to a registered school and charges the configured creation fee (if > 0).
+- **Authorization**: Requires `creator` and `school` to sign
+- **Errors**: `SchoolNotRegistered`, `CrowdfundingTokenNotSet`
+- **Events**: Emits `FEE_PAID` (if fee > 0), `POOL_CREATED`, and `schl_lnkd`
 
 #### `set_pool_deadline(env, pool_id, deadline)`
 Sets the explicit refund deadline for a pool.
@@ -340,9 +342,9 @@ Sets the explicit refund deadline for a pool.
 - **Constraints**: `deadline >= application_deadline` (ledger sequences); contradictory deadlines are rejected
 - **Events**: Emits `ddln_set` event
 
-#### `create_pool_with_fee(env, creator, title, description, goal, application_deadline, fee_token) -> u32`
-Creates a pool and charges the configured creation fee, if any.
-- **Authorization**: Requires creator to sign
+#### `create_pool_with_fee(env, creator, title, description, goal, application_deadline, fee_token) -> u32` *(deprecated alias)*
+Deprecated thin alias for `create_pool` (along with `create_campaign_with_fee`). Retained for backwards compatibility with existing callers; validates `fee_token` against the configured crowdfunding token when a fee is due and routes through the shared internal pool creator.
+- **Authorization**: Requires `creator` to sign
 - **Constraints**: A non-zero fee must be paid in the crowdfunding token set via `set_crowdfunding_token`
 - **Errors**: `CrowdfundingTokenNotSet`, `InvalidTokenAddress`
 
