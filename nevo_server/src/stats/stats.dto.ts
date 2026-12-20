@@ -47,7 +47,8 @@ export class StatsResponseDto {
 
   @ApiProperty({
     type: PoolStatusCountsDto,
-    description: 'Pool count for each status, including statuses with no pools.',
+    description:
+      'Pool count for each status, including statuses with no pools.',
   })
   poolsByStatus: PoolStatusCountsDto;
 

@@ -1,4 +1,5 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
+import { StrKey } from '@stellar/stellar-sdk';
 import { InjectRepository } from '@nestjs/typeorm';
 import { IsNull, MoreThan, Repository } from 'typeorm';
 import { Pool, PoolStatus } from './pool.entity.js';
@@ -198,6 +199,22 @@ export class PoolsService {
     return this.poolRepo.save(pool);
   }
 
+  async setTokenFromChain(
+    contractPoolId: string,
+    tokenAddress: string,
+  ): Promise<void> {
+    if (!StrKey.isValidContract(tokenAddress)) {
+      throw new Error('Invalid indexed pool token address');
+    }
+    const result = await this.poolRepo.update(
+      { contractPoolId },
+      { tokenAddress },
+    );
+    if (!result.affected) {
+      throw new NotFoundException('Pool not found for token update');
+    }
+  }
+
   async findByContractId(contractPoolId: string): Promise<Pool | null> {
     return this.poolRepo.findOne({ where: { contractPoolId } });
   }
@@ -323,7 +340,7 @@ export class PoolsService {
   async buildWithdrawTx(
     pool: Pool,
   ): Promise<{ unsignedXdr: string; poolId: string }> {
-    const { tokenAddress } = this.stellar;
+    const tokenAddress = pool.tokenAddress ?? this.stellar.tokenAddress;
     const unsignedXdr = await this.contractService.buildWithdrawTransaction(
       pool.creatorWallet,
       parseInt(pool.contractPoolId, 10),
@@ -339,6 +356,19 @@ export class PoolsService {
       poolIdNum,
     );
     return { unsignedXdr };
+  }
+
+  async buildRefundTx(
+    pool: Pool,
+    donor: string,
+  ): Promise<{ unsignedXdr: string; poolId: string }> {
+    const tokenAddress = pool.tokenAddress ?? this.stellar.tokenAddress;
+    const unsignedXdr = await this.contractService.buildRefundTransaction(
+      donor,
+      parseInt(pool.contractPoolId, 10),
+      tokenAddress,
+    );
+    return { unsignedXdr, poolId: pool.contractPoolId };
   }
 
   /**
@@ -357,14 +387,12 @@ export class PoolsService {
     donor: string,
     amount: string,
   ): Promise<{ unsignedXdr: string; poolId: string }> {
-    const tokenAddress =
-      (pool as Pool & { tokenAddress?: string | null }).tokenAddress ??
-      this.stellar.tokenAddress;
+    const tokenAddress = pool.tokenAddress ?? this.stellar.tokenAddress;
     const unsignedXdr = await this.contractService.buildDonateTransaction(
-      parseInt(pool.contractPoolId, 10),
       donor,
-      tokenAddress,
+      parseInt(pool.contractPoolId, 10),
       amount,
+      tokenAddress,
     );
     return { unsignedXdr, poolId: pool.contractPoolId };
   }

@@ -68,8 +68,14 @@ export class StatsService {
         [PoolStatus.Disbursed]: countFor(PoolStatus.Disbursed),
         [PoolStatus.Closed]: countFor(PoolStatus.Closed),
       };
-      const fundedPools = [PoolStatus.Completed, PoolStatus.Disbursed, PoolStatus.Closed].reduce(
-        (sum, status) => sum + Number(poolCounts.find((row) => row.status === status)?.funded ?? 0),
+      const fundedPools = [
+        PoolStatus.Completed,
+        PoolStatus.Disbursed,
+        PoolStatus.Closed,
+      ].reduce(
+        (sum, status) =>
+          sum +
+          Number(poolCounts.find((row) => row.status === status)?.funded ?? 0),
         0,
       );
       return {

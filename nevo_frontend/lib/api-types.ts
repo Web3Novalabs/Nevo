@@ -174,13 +174,3 @@ export type PaginatedResponse<T> = {
       page: number;
       limit: number;
     };
-
-/** Platform totals returned by GET /stats. */
-export type ApiStats = {
-  totalRaised: { asset: string; amount: string }[];
-  activePools: number;
-  completedPools: number;
-  poolsByStatus: Record<"Active" | "Paused" | "Completed" | "Cancelled" | "Disbursed" | "Closed", number>;
-  fundedPools: number;
-  uniqueDonors: number;
-};

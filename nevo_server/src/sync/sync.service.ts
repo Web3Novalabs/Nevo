@@ -7,8 +7,7 @@ import {
 } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, QueryFailedError, Repository } from 'typeorm';
-import { DataSource, IsNull, Repository } from 'typeorm';
+import { DataSource, IsNull, QueryFailedError, Repository } from 'typeorm';
 import {
   Address,
   Asset,
@@ -114,11 +113,11 @@ export class SyncService implements OnModuleInit {
     private readonly advisoryLock: AdvisoryLockService,
     private readonly stellar: StellarConfig,
     @Optional() private readonly history?: HistoryService,
-    @Optional() private readonly dataSource?: DataSource,
   ) {
     this.rpcServer = new StellarRpc.Server(stellar.rpcUrl);
     this.handlers = {
       pool_crtd: (e) => this.processPoolCreatedEvent(e),
+      pool_tok: (e) => this.processPoolTokenSetEvent(e),
       contrib: (e) => this.processDonationEvent(e),
       pool_cls: (e) => this.processPoolClosedEvent(e),
       don_refnd: (e) => this.processRefundEvent(e),
@@ -459,6 +458,21 @@ export class SyncService implements OnModuleInit {
     }
   }
 
+  async processPoolTokenSetEvent(event: HorizonContractEvent): Promise<void> {
+    const contractPoolId = event.topic[1];
+    const tokenAddress = event.value[1];
+    if (
+      !contractPoolId ||
+      !/^\d+$/.test(contractPoolId) ||
+      Number(contractPoolId) > 0xffffffff ||
+      !tokenAddress ||
+      !StrKey.isValidContract(tokenAddress)
+    ) {
+      throw new Error('Invalid pool_tok event');
+    }
+    await this.poolsService.setTokenFromChain(contractPoolId, tokenAddress);
+  }
+
   /**
    * Processes a `pool_cls` (pool closed) event emitted by the Stellar smart contract.
    *
@@ -635,7 +649,7 @@ export class SyncService implements OnModuleInit {
 
     // The event carries no token, so read it from the donation transaction.
     const pool = await this.poolsService.findByContractId(contractPoolId);
-    const poolToken = (pool as (Pool & { token?: string | null }) | null)?.token;
+    const poolToken = pool?.tokenAddress;
     const tokenContract =
       (await this.resolveDonationToken(
         event.txHash,
@@ -764,8 +778,8 @@ export class SyncService implements OnModuleInit {
    *   emitted by earlier contract versions omit it, and it is not read here.
    * - `txHash` — **Required** for refund events. If missing, the event is skipped with a warning.
    *
-   * Decrements the pool's raised amount by the refunded amount and marks the
-   * corresponding donation as refunded.
+   * Persists the refund, marks matching donations, and decrements raised in
+   * one transaction. Replayed refund transactions are ignored by recordRefund.
    *
    * @param event - The Horizon contract event to process.
    */
@@ -779,9 +793,6 @@ export class SyncService implements OnModuleInit {
     const donorWallet = event.value[0];
     const amount = event.value[1];
 
-    await this.poolsService.decrementRaised(contractPoolId, amount);
-
-    await this.donationsService.markDonationRefunded({
     await this.donationsService.recordRefund({
       poolId: contractPoolId,
       donorWallet,

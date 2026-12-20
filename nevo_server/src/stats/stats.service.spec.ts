@@ -42,7 +42,14 @@ describe('StatsService', () => {
       totalRaised: [],
       activePools: 0,
       completedPools: 0,
-      poolsByStatus: { Active: 0, Paused: 0, Completed: 0, Cancelled: 0, Disbursed: 0, Closed: 0 },
+      poolsByStatus: {
+        Active: 0,
+        Paused: 0,
+        Completed: 0,
+        Cancelled: 0,
+        Disbursed: 0,
+        Closed: 0,
+      },
       fundedPools: 0,
       uniqueDonors: 0,
     });
@@ -74,7 +81,14 @@ describe('StatsService', () => {
       ],
       activePools: 3,
       completedPools: 2,
-      poolsByStatus: { Active: 3, Paused: 1, Completed: 2, Cancelled: 1, Disbursed: 3, Closed: 4 },
+      poolsByStatus: {
+        Active: 3,
+        Paused: 1,
+        Completed: 2,
+        Cancelled: 1,
+        Disbursed: 3,
+        Closed: 4,
+      },
       fundedPools: 7,
       uniqueDonors: 7,
     });

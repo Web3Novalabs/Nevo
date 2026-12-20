@@ -1,4 +1,8 @@
-import { parseTrustProxy, shouldEnableSwagger, validateEnvironment } from './environment';
+import {
+  parseTrustProxy,
+  shouldEnableSwagger,
+  validateEnvironment,
+} from './environment';
 
 const required = {
   CONTRACT_ID: 'configured-contract',
