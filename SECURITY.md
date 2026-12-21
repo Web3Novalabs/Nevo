@@ -4,7 +4,7 @@ The Nevo team and community take the security of our application, backend servic
 
 ## Supported Versions
 
-We actively support and maintain the latest release of Nevo on the `main` branch. Security fixes will be applied to the current active components:
+We actively support and maintain the latest release of Nevo on the `main` branch. Securit y fixes will be applied to the current active components:
 
 | Component | Directory | Supported | Notes |
 | --- | --- | --- | --- |
