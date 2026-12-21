@@ -11,8 +11,7 @@ This document provides a quick reference for all events emitted by the Nevo smar
 | Event Name | Symbol | Description |
 |------------|--------|-------------|
 | Pool Created | `pool_crtd` | Emitted when a new pool is created |
-| Donation Made | `donation` | Emitted when a donation is made to a pool |
-| Contribution | `contrib` | Emitted for token-based private donations |
+| Donation Made | `contrib` | Emitted by every donation path (`donate`, `donate_with_token`) |
 | Pool Closed | `pool_cls` | Emitted when a pool is closed |
 | Application Submitted | `app_sub` | Emitted when a student applies to a pool |
 | Pool Token Set | `pool_tok` | Emitted when a pool's accepted token is configured via `set_pool_token` |
@@ -57,42 +56,9 @@ for event in events {
 
 ---
 
-### 2. DONATION_MADE
+### 2. CONTRIBUTION (donation made)
 
-**Emitted by**: `donate()`
-
-**Topics**:
-- `[0]`: Event symbol (`donation`)
-- `[1]`: Pool ID (u32)
-
-**Data**:
-```rust
-(
-    donor: Address,        // Address of donor
-    amount: u128,         // Donation amount
-    new_collected: u128   // Total collected after donation
-)
-```
-
-**Privacy**: Public (donor address visible)
-
-**Example Usage**:
-```rust
-// Track donations to a specific pool
-let pool_id = 1;
-for event in env.events().all() {
-    if event.topics[0] == symbol_short!("donation") 
-       && event.topics[1] == pool_id {
-        // Process donation...
-    }
-}
-```
-
----
-
-### 3. CONTRIBUTION
-
-**Emitted by**: `donate_with_token()`
+**Emitted by**: `donate()`, `donate_with_token()` (issue #1669)
 
 **Topics**:
 - `[0]`: Event symbol (`contrib`)
@@ -101,24 +67,28 @@ for event in env.events().all() {
 **Data**:
 ```rust
 (
-    donor: Address,        // Address of donor
-    amount: i128,         // Contribution amount
-    new_collected: u128,  // Total collected after contribution
-    privacy_flag: bool    // true = private, false = public
+    donor: Address,          // Address of donor
+    amount: i128,            // Donation amount in base units
+    new_collected: i128,     // Pool total after this donation
+    token: Option<Address>,  // Some(token) for donate_with_token, None for donate
 )
 ```
 
-**Privacy**: Private (privacy_flag = true)
+Both donation paths publish this exact shape. `donate` is accounting-only and
+therefore carries `None`; `donate_with_token` carries the token contract address
+used for the transfer. Consumers should read the token from `data[3]` instead of
+inferring it from the transaction envelope.
 
 **Example Usage**:
 ```rust
-// Filter private contributions
+// Track every donation to a specific pool
+let pool_id = 1;
 for event in env.events().all() {
-    if event.topics[0] == symbol_short!("contrib") {
-        let (donor, amount, collected, is_private) = event.data;
-        if is_private {
-            // Handle private contribution
-        }
+    if event.topics[0] == symbol_short!("contrib")
+       && event.topics[1] == pool_id {
+        let (donor, amount, collected, token): (Address, i128, i128, Option<Address>) =
+            event.data;
+        // Process donation...
     }
 }
 ```
@@ -370,14 +340,14 @@ fn get_pool_events(env: &Env, pool_id: u32) -> Vec<Event> {
 }
 ```
 
-### Filter Private Contributions
+### Filter Donations That Used a Token
 ```rust
-fn get_private_contributions(env: &Env) -> Vec<Event> {
+fn get_token_contributions(env: &Env) -> Vec<Event> {
     env.events().all()
         .into_iter()
         .filter(|e| {
-            e.topics[0] == symbol_short!("contrib") 
-            // Check privacy flag in data
+            e.topics[0] == symbol_short!("contrib")
+            // data[3] is Some(token) for donate_with_token, None for donate
         })
         .collect()
 }
@@ -385,15 +355,17 @@ fn get_private_contributions(env: &Env) -> Vec<Event> {
 
 ---
 
-## Privacy Flags
+## Donation Payload Fields
 
-| Operation | Privacy Flag | Visibility |
-|-----------|--------------|------------|
-| `donate()` | N/A | Public (donor visible) |
-| `donate_with_token()` | `true` | Private (donor visible but marked private) |
-| `apply_to_pool()` | `false` | Public (student visible) |
+| Operation | `data[3]` token | Visibility |
+|-----------|-----------------|------------|
+| `donate()` | `None` | Public (donor visible) |
+| `donate_with_token()` | `Some(token_address)` | Public (donor visible) |
+| `apply_to_pool()` | N/A (`app_sub` event) | Public (student visible, `privacy_flag = false`) |
 
-**Note**: Privacy flags indicate the intended visibility level. Actual privacy depends on how the frontend/indexer handles these flags.
+**Note**: Donations no longer encode privacy as a boolean. Both paths use the
+same `contrib` topic and payload; the token field tells consumers which asset
+backed the donation.
 
 ---
 
@@ -402,7 +374,7 @@ fn get_private_contributions(env: &Env) -> Vec<Event> {
 Events are emitted in the order operations occur:
 
 1. **Pool Creation** → `POOL_CREATED`
-2. **Donations** → `DONATION_MADE` or `CONTRIBUTION`
+2. **Donations** → `CONTRIBUTION` (both `donate` and `donate_with_token`)
 3. **Applications** → `APPLICATION_SUBMITTED`
 4. **Pool Closure** → `POOL_CLOSED`
 
@@ -486,6 +458,7 @@ fn test_event_emission() {
 | 1.0.0 | May 29, 2026 | Initial event system implementation |
 | 1.1.0 | — | Issue #1670: added `pool_tok`, `pool_saved`, `schl_lnkd`, `funds_wdwn` events for previously un-instrumented state-changing operations |
 | 1.1.0 | — | Documented `don_refnd`; it now carries the updated donor count as a third field (issue #1809). |
+| 1.2.0 | — | Issue #1669: unified `donation` and `contrib` into one `contrib` event with an `Option<Address>` token field. |
 
 ---
 
