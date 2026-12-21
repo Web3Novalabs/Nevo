@@ -1,5 +1,5 @@
 # Security Policy
-
+ 
 The Nevo team and community take the security of our application, backend services, and smart contracts very seriously. We appreciate responsible security research and disclosure.
 
 ## Supported Versions
