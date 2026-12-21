@@ -117,7 +117,7 @@ const MAX_IMAGE_HASH_LENGTH: usize = 64;
 // ─── Event Topics ────────────────────────────────────────────────────────
 
 const POOL_CREATED: Symbol = symbol_short!("pool_crtd");
-const DONATION_MADE: Symbol = symbol_short!("donation");
+// Issue #1669: every donation path publishes the same `contrib` event.
 const CONTRIBUTION: Symbol = symbol_short!("contrib");
 const POOL_CLOSED: Symbol = symbol_short!("pool_cls");
 const APPLICATION_SUBMITTED: Symbol = symbol_short!("app_sub");
@@ -563,6 +563,8 @@ fn record_contribution(
     extend_persistent_ttl(env, &contrib_key);
 
     new_collected
+}
+
 /// Write a persistent entry and extend its TTL in one step.
 ///
 /// Every persistent write in the contract goes through this helper (issue
@@ -650,6 +652,8 @@ fn accrue_protocol_fee(env: &Env, token: &Address, fee: i128) {
         .unwrap_or_else(|| env.panic_with_error(ContractError::AmountOverflow));
     env.storage().persistent().set(&key, &total);
     extend_persistent_ttl(env, &key);
+}
+
 /// Whether the admin has paused the whole contract.
 fn contract_paused(env: &Env) -> bool {
     env.storage()
@@ -1348,6 +1352,8 @@ impl Contract {
             .persistent()
             .get::<_, i128>(&unclaimed_fees_key)
             .unwrap_or(0)
+    }
+
     pub fn get_unclaimed_fees(env: Env) -> i128 {
         let unclaimed_fees_key = Symbol::new(&env, UNCLAIMED_FEES);
         get_instance_or_legacy::<_, i128>(&env, &unclaimed_fees_key).unwrap_or(0)
@@ -1434,10 +1440,10 @@ impl Contract {
         };
         put_persistent(&env, &pool_id, &updated_pool);
 
-        // Emit donation event
+        // Emit the unified donation event (no token is transferred here).
         env.events().publish(
-            (DONATION_MADE, pool_id),
-            (donor.clone(), amount, new_collected),
+            (CONTRIBUTION, pool_id),
+            (donor.clone(), amount, new_collected, Option::<Address>::None),
         );
         // Track unique donors (current and lifetime)
         donors::record_donor(&env, pool_id, &donor);
@@ -3015,10 +3021,10 @@ impl Contract {
         };
         put_persistent(&env, &pool_id, &updated_pool);
 
-        // Emit contribution event with privacy flag (true = private donation)
+        // Emit the unified donation event, including the token used.
         env.events().publish(
             (CONTRIBUTION, pool_id),
-            (donor.clone(), amount, new_collected, true), // true = private contribution
+            (donor.clone(), amount, new_collected, Some(token_address.clone())),
         );
         // Track unique donors (current and lifetime)
         donors::record_donor(&env, pool_id, &donor);
