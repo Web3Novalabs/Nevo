@@ -25,6 +25,9 @@ function buildSwaggerConfig() {
     .addTag('stats', 'Aggregate platform statistics')
     .addTag('transactions', 'Signed transaction submission')
     .addTag('contract', 'Smart contract transaction submission')
+    .addTag('comments', 'Pool discussion comments')
+    .addTag('users', 'Creator profiles and user settings')
+    .addTag('admin', 'Administrative reconciliation and moderation routes')
     .build();
 }
 
