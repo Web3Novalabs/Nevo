@@ -563,6 +563,8 @@ fn record_contribution(
     extend_persistent_ttl(env, &contrib_key);
 
     new_collected
+}
+
 /// Write a persistent entry and extend its TTL in one step.
 ///
 /// Every persistent write in the contract goes through this helper (issue
@@ -650,6 +652,8 @@ fn accrue_protocol_fee(env: &Env, token: &Address, fee: i128) {
         .unwrap_or_else(|| env.panic_with_error(ContractError::AmountOverflow));
     env.storage().persistent().set(&key, &total);
     extend_persistent_ttl(env, &key);
+}
+
 /// Whether the admin has paused the whole contract.
 fn contract_paused(env: &Env) -> bool {
     env.storage()
@@ -806,6 +810,31 @@ fn stored_admin(env: &Env) -> Option<Address> {
         .instance()
         .get::<_, Address>(&key)
         .or_else(|| env.storage().persistent().get::<_, Address>(&key))
+}
+
+/// Authorize a sponsor-privileged pool action.
+///
+/// If the pool has a multisig config, the first `required_signatures` signers
+/// in the stored signer list must authorize the invocation. Otherwise the pool
+/// sponsor must authorize it.
+fn require_pool_admin_auth(env: &Env, pool_id: u32, sponsor: &Address) {
+    let signers_key = (Symbol::new(env, "pool_signers"), pool_id);
+    if let Some((required, signers)) = env
+        .storage()
+        .persistent()
+        .get::<_, (u32, Vec<Address>)>(&signers_key)
+    {
+        if required > 0 && !signers.is_empty() {
+            let mut i: u32 = 0;
+            while i < required && i < signers.len() {
+                signers.get(i).unwrap().require_auth();
+                i += 1;
+            }
+            extend_persistent_ttl(env, &signers_key);
+            return;
+        }
+    }
+    sponsor.require_auth();
 }
 
 /// Allowed pool state transitions (#1811). Every entrypoint that changes
@@ -1344,12 +1373,6 @@ impl Contract {
     /// fees have accrued yet.
     pub fn get_unclaimed_fees(env: Env, token: Address) -> i128 {
         let unclaimed_fees_key = unclaimed_fees_key(&env, &token);
-        env.storage()
-            .persistent()
-            .get::<_, i128>(&unclaimed_fees_key)
-            .unwrap_or(0)
-    pub fn get_unclaimed_fees(env: Env) -> i128 {
-        let unclaimed_fees_key = Symbol::new(&env, UNCLAIMED_FEES);
         get_instance_or_legacy::<_, i128>(&env, &unclaimed_fees_key).unwrap_or(0)
     }
 
@@ -1553,16 +1576,19 @@ impl Contract {
     }
 
     /// Close a donation pool.
+    ///
+    /// Requires sponsor auth, or when multisig is configured for the pool via
+    /// [`Contract::save_pool`], auth from the required number of configured signers.
     pub fn close_pool(env: Env, pool_id: u32) {
         require_not_paused(&env);
         extend_instance_ttl(&env);
-        let pool: Pool = env
+        let mut pool: Pool = env
             .storage()
             .persistent()
             .get::<_, Pool>(&pool_id)
             .unwrap_or_else(|| env.panic_with_error(ContractError::PoolNotFound));
 
-        pool.sponsor.require_auth();
+        require_pool_admin_auth(&env, pool_id, &pool.sponsor);
 
         if pool.is_closed {
             env.panic_with_error(ContractError::PoolAlreadyClosed);
@@ -3288,15 +3314,39 @@ impl Contract {
         extend_persistent_ttl(&env, &pool_id);
     }
 
-    // Mock function to set pool state for testing
-    pub fn set_pool_state(env: Env, pool_id: u32, state: PoolState) {
+    /// Admin-only pool state transition (#1801).
+    ///
+    /// Sets `is_closed` whenever the pool moves to `Closed`, and refuses to
+    /// leave a closed pool with `is_closed == true` in any other state.
+    pub fn set_pool_state(env: Env, admin: Address, pool_id: u32, state: PoolState) {
         require_not_paused(&env);
         extend_instance_ttl(&env);
+        admin.require_auth();
+        let admin_key = Symbol::new(&env, ADMIN_KEY);
+        let stored_admin: Address = env
+            .storage()
+            .instance()
+            .get::<_, Address>(&admin_key)
+            .unwrap_or_else(|| env.panic_with_error(ContractError::AdminNotSet));
+        if admin != stored_admin {
+            env.panic_with_error(ContractError::UnauthorizedAdmin);
+        }
+
         let mut pool: Pool = env
             .storage()
             .persistent()
             .get::<_, Pool>(&pool_id)
             .unwrap_or_else(|| env.panic_with_error(ContractError::PoolNotFound));
+
+        if pool.is_closed || pool.state == PoolState::Closed {
+            env.panic_with_error(ContractError::InvalidPoolState);
+        }
+        if !pool_transition_allowed(&pool.state, &state) {
+            env.panic_with_error(ContractError::InvalidPoolState);
+        }
+        if state == PoolState::Closed {
+            env.panic_with_error(ContractError::InvalidPoolState);
+        }
 
         let old_state = pool.state.clone();
         pool.state = state.clone();
