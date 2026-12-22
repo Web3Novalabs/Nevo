@@ -47,6 +47,11 @@ const MILESTONES_PREFIX: &str = "milestones";
 const ADMIN_KEY: &str = "admin";
 // Issue #1681: global circuit breaker flag, kept in instance storage
 const PAUSED_KEY: &str = "paused";
+// Issue #1902: storage schema version, kept in instance storage
+const SCHEMA_VERSION_KEY: &str = "schema_version";
+/// Storage schema version this build expects. Bump it together with a new
+/// step in `run_migration_step` whenever the storage layout changes.
+const SCHEMA_VERSION: u32 = 1;
 const SCHOOL_REG_PREFIX: &str = "school_reg";
 const POOL_SCHOOL_PREFIX: &str = "pool_school";
 const POOL_TOKEN_PREFIX: &str = "pool_token";
@@ -271,6 +276,12 @@ pub enum ContractError {
     TitleTooLong = 40,
     /// `application_data` exceeds `MAX_APPLICATION_DATA_LENGTH` bytes.
     ApplicationDataTooLong = 41,
+    /// The stored storage schema is older than this code expects; the admin
+    /// must call `migrate` after `upgrade` (issue #1902).
+    MigrationRequired = 42,
+    /// `migrate` called while the stored schema version is newer than this
+    /// code, i.e. a migration would run backwards (issue #1902).
+    SchemaDowngrade = 43,
 }
 
 // Helper functions for timestamp/deadline edge-case tests
@@ -683,6 +694,35 @@ fn require_not_paused(env: &Env) {
     if contract_paused(env) {
         env.panic_with_error(ContractError::ContractPaused);
     }
+    // Issue #1902: state changes wait until `migrate` has caught storage up.
+    if stored_schema_version(env) < SCHEMA_VERSION {
+        env.panic_with_error(ContractError::MigrationRequired);
+    }
+}
+
+/// Stored storage schema version (issue #1902).
+///
+/// A missing entry means either a fresh contract (no admin yet; `set_admin`
+/// records `SCHEMA_VERSION`) or a deployment that predates schema versioning,
+/// which counts as version 0 and must be migrated.
+fn stored_schema_version(env: &Env) -> u32 {
+    let storage = env.storage().instance();
+    match storage.get::<_, u32>(&Symbol::new(env, SCHEMA_VERSION_KEY)) {
+        Some(version) => version,
+        None if storage.has(&Symbol::new(env, ADMIN_KEY)) => 0,
+        None => SCHEMA_VERSION,
+    }
+}
+
+/// Migrate storage from schema version `from` to `from + 1` (issue #1902).
+fn run_migration_step(env: &Env, from: u32) {
+    if from == 0 {
+        // Move the pre-#1812 persistent crowdfunding token to instance storage.
+        let token_key = Symbol::new(env, CROWDFUNDING_TOKEN_KEY);
+        if let Some(token) = get_instance_or_legacy::<_, Address>(env, &token_key) {
+            put_instance_migrating(env, &token_key, &token);
+        }
+    }
 }
 
 /// Authorize `admin` against the stored admin and store the pause flag.
@@ -934,6 +974,11 @@ impl Contract {
     pub fn set_admin(env: Env, admin: Address) {
         require_not_paused(&env);
         admin.require_auth();
+        // Issue #1902: the first initialization records the schema version.
+        let schema_key = Symbol::new(&env, SCHEMA_VERSION_KEY);
+        if !env.storage().instance().has(&schema_key) {
+            env.storage().instance().set(&schema_key, &SCHEMA_VERSION);
+        }
         let admin_key = Symbol::new(&env, ADMIN_KEY);
         env.storage().instance().set(&admin_key, &admin);
         extend_instance_ttl(&env);
@@ -3563,6 +3608,44 @@ impl Contract {
         env.events()
             .publish((CONTRACT_UPGRADED,), new_wasm_hash);
     }
+
+    /// Run pending storage migrations after [`Contract::upgrade`] (issue #1902).
+    ///
+    /// Applies each version-gated step from the stored schema version up to
+    /// `SCHEMA_VERSION` exactly once, then stores the new version. Calling it
+    /// again once storage is current is a no-op.
+    ///
+    /// # Panics
+    /// - `ContractError::AdminNotSet` if no admin has been configured
+    /// - `ContractError::UnauthorizedAdmin` if `admin` is not the stored admin
+    /// - `ContractError::SchemaDowngrade` if the stored version is newer than
+    ///   this code
+    pub fn migrate(env: Env, admin: Address) {
+        admin.require_auth();
+
+        let admin_key = Symbol::new(&env, ADMIN_KEY);
+        let stored_admin: Address = env
+            .storage()
+            .instance()
+            .get::<_, Address>(&admin_key)
+            .unwrap_or_else(|| env.panic_with_error(ContractError::AdminNotSet));
+        if stored_admin != admin {
+            env.panic_with_error(ContractError::UnauthorizedAdmin);
+        }
+
+        let from = stored_schema_version(&env);
+        if from > SCHEMA_VERSION {
+            env.panic_with_error(ContractError::SchemaDowngrade);
+        }
+        for version in from..SCHEMA_VERSION {
+            run_migration_step(&env, version);
+        }
+
+        env.storage()
+            .instance()
+            .set(&Symbol::new(&env, SCHEMA_VERSION_KEY), &SCHEMA_VERSION);
+        extend_instance_ttl(&env);
+    }
 }
 
 // ─── Test modules ────────────────────────────────────────────────────────
@@ -3736,6 +3819,8 @@ mod test_issue_1812_ttl_and_storage_tiers;
 mod test_issue_1814_input_bounds;
 #[cfg(test)]
 mod test_issue_1903_get_config;
+#[cfg(test)]
+mod test_issue_1902_schema_migration;
 #[cfg(test)]
 mod test_issues;
 #[cfg(test)]
