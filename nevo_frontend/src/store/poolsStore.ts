@@ -20,6 +20,7 @@ export interface Pool {
   createdAt?: string;
   tokenAddress?: string;
   donorCount?: number;
+  applicationDeadline?: string | null;
 }
 
 interface PoolFilters {

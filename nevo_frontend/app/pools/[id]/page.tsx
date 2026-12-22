@@ -22,6 +22,13 @@ import {
   updatePoolComment,
   deletePoolComment,
 } from '@/lib/api-client';
+import { contractService } from '@/lib/contract-service';
+import {
+  applicationDeadlineMs,
+  estimateLedgerTimeMs,
+  formatDeadlineDate,
+  formatTimeUntil,
+} from '@/lib/deadlines';
 
 // Testnet XLM native contract address (same as api-client)
 const TESTNET_XLM_CONTRACT =
@@ -100,6 +107,10 @@ function PoolDetailPageContent() {
   const [donateOpen, setDonateOpen] = useState(false);
   const [isClosing, setIsClosing] = useState(false);
   const [withdrawStep, setWithdrawStep] = useState<WithdrawStep>('idle');
+  const [refundDeadlineMs, setRefundDeadlineMs] = useState<number | null>(
+    null
+  );
+  const [now] = useState(() => Date.now());
 
   const handleWithdraw = async () => {
     if (!pool || !publicKey) return;
@@ -201,6 +212,28 @@ function PoolDetailPageContent() {
     };
   }, [id]);
 
+  useEffect(() => {
+    if (!id) return;
+    let cancelled = false;
+    const loadRefundDeadline = async () => {
+      try {
+        const [deadlineLedger, latest] = await Promise.all([
+          contractService.getPoolDeadline(Number(id)),
+          contractService.getLatestLedger(),
+        ]);
+        if (!cancelled && deadlineLedger > 0) {
+          setRefundDeadlineMs(estimateLedgerTimeMs(deadlineLedger, latest));
+        }
+      } catch (err) {
+        if (!cancelled) console.error(err);
+      }
+    };
+    loadRefundDeadline();
+    return () => {
+      cancelled = true;
+    };
+  }, [id]);
+
   if (poolNotFound) {
     notFound();
   }
@@ -229,6 +262,8 @@ function PoolDetailPageContent() {
   const isCompleted = pool.status === 'Completed';
   const isActive = pool.status === 'Active';
   const lastUpdated = pool.createdAt;
+  const deadlineMs = applicationDeadlineMs(pool.applicationDeadline);
+  const applicationsEnded = deadlineMs !== null && deadlineMs <= now;
 
   // Impact Dashboard Calculations
   const averageDonation =
@@ -386,7 +421,7 @@ function PoolDetailPageContent() {
                 title="No contributions yet"
                 description="Be the first to support this pool."
                 action={
-                  isActive
+                  isActive && !applicationsEnded
                     ? {
                         label: 'Donate Now',
                         onClick: () => setDonateOpen(true),
@@ -601,14 +636,55 @@ function PoolDetailPageContent() {
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={() => setDonateOpen(true)}
-              disabled={!isActive}
-              className="mt-6 w-full rounded-full bg-brand-600 px-6 py-3 text-sm font-semibold text-white hover:bg-brand-700 transition-colors disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600"
-            >
-              {isCompleted ? 'Pool Closed' : 'Donate Now'}
-            </button>
+            {(deadlineMs !== null || refundDeadlineMs !== null) && (
+              <dl className="mt-5 flex flex-col gap-3 border-t border-[var(--color-border)] pt-5 text-sm">
+                {deadlineMs !== null && (
+                  <div>
+                    <dt className="text-xs text-[var(--color-text-muted)]">
+                      Application deadline
+                    </dt>
+                    <dd className="font-semibold">
+                      <time dateTime={new Date(deadlineMs).toISOString()}>
+                        {formatDeadlineDate(deadlineMs)}
+                      </time>
+                      <span className="ml-2 text-xs font-normal text-[var(--color-text-muted)]">
+                        {applicationsEnded
+                          ? 'Ended'
+                          : `closes in ${formatTimeUntil(deadlineMs, now)}`}
+                      </span>
+                    </dd>
+                  </div>
+                )}
+                {refundDeadlineMs !== null && (
+                  <div>
+                    <dt className="text-xs text-[var(--color-text-muted)]">
+                      Refunds available until
+                    </dt>
+                    <dd className="font-semibold">
+                      <time dateTime={new Date(refundDeadlineMs).toISOString()}>
+                        ~{formatDeadlineDate(refundDeadlineMs)}
+                      </time>
+                      <span className="ml-2 text-xs font-normal text-[var(--color-text-muted)]">
+                        {refundDeadlineMs <= now
+                          ? 'Ended'
+                          : `in ${formatTimeUntil(refundDeadlineMs, now)}`}
+                      </span>
+                    </dd>
+                  </div>
+                )}
+              </dl>
+            )}
+
+            {!applicationsEnded && (
+              <button
+                type="button"
+                onClick={() => setDonateOpen(true)}
+                disabled={!isActive}
+                className="mt-6 w-full rounded-full bg-brand-600 px-6 py-3 text-sm font-semibold text-white hover:bg-brand-700 transition-colors disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600"
+              >
+                {isCompleted ? 'Pool Closed' : 'Donate Now'}
+              </button>
+            )}
 
             {isOwner && isCompleted && (
               <button
@@ -637,7 +713,7 @@ function PoolDetailPageContent() {
               />
             </div>
 
-            {!publicKey && isActive && (
+            {!publicKey && isActive && !applicationsEnded && (
               <p className="mt-3 text-center text-xs text-[var(--color-text-muted)]">
                 Connect your wallet to donate to this pool.
               </p>

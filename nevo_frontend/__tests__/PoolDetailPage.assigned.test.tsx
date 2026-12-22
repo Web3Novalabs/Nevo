@@ -14,6 +14,7 @@ import {
   fetchPoolComments,
   updatePoolComment,
 } from '@/lib/api-client';
+import { contractService } from '@/lib/contract-service';
 
 jest.mock('next/link', () => ({
   __esModule: true,
@@ -84,6 +85,13 @@ jest.mock('@/lib/api-client', () => ({
   deletePoolComment: jest.fn(),
 }));
 
+jest.mock('@/lib/contract-service', () => ({
+  contractService: {
+    getPoolDeadline: jest.fn(),
+    getLatestLedger: jest.fn(),
+  },
+}));
+
 jest.mock('@stellar/freighter-api', () => ({
   signTransaction: jest.fn(),
 }));
@@ -109,6 +117,8 @@ const mockComment = {
 };
 
 const mockFetchPoolComments = fetchPoolComments as jest.Mock;
+const mockGetPoolDeadline = contractService.getPoolDeadline as jest.Mock;
+const mockGetLatestLedger = contractService.getLatestLedger as jest.Mock;
 const mockCreatePoolComment = createPoolComment as jest.Mock;
 const mockUpdatePoolComment = updatePoolComment as jest.Mock;
 const mockDeletePoolComment = deletePoolComment as jest.Mock;
@@ -121,6 +131,8 @@ describe('PoolDetailPage', () => {
     mockCreatePoolComment.mockResolvedValue(mockComment);
     mockUpdatePoolComment.mockResolvedValue(mockComment);
     mockDeletePoolComment.mockResolvedValue(undefined);
+    mockGetPoolDeadline.mockResolvedValue(0);
+    mockGetLatestLedger.mockResolvedValue({ sequence: 1000, closeTime: 0 });
   });
 
   it('renders a not-found state for a missing pool id', () => {
@@ -252,6 +264,121 @@ describe('PoolDetailPage', () => {
         '(edited)'
       );
       expect(label).toHaveAttribute('title', expect.stringMatching(/^Edited /));
+    });
+  });
+  describe('deadlines', () => {
+    const NOW = Date.UTC(2026, 0, 1);
+    const DAY = 24 * 60 * 60 * 1000;
+
+    function renderWithDeadline(deadlineMs: number | null) {
+      const pool = {
+        ...mockPool,
+        status: 'Active',
+        target: 1000,
+        raised: 100,
+        applicationDeadline:
+          deadlineMs === null ? null : String(Math.floor(deadlineMs / 1000)),
+      };
+      (usePoolsStore as unknown as jest.Mock).mockReturnValue({
+        currentPool: pool,
+        poolLoading: false,
+        fetchPool: jest.fn().mockResolvedValue(pool),
+      });
+      render(<PoolDetailPage />);
+    }
+
+    beforeEach(() => {
+      jest.spyOn(Date, 'now').mockReturnValue(NOW);
+    });
+
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    it('shows the countdown and donate button before the deadline', () => {
+      renderWithDeadline(NOW + 3 * DAY);
+      expect(screen.getByText('Application deadline')).toBeInTheDocument();
+      expect(screen.getByText('closes in 3 days')).toBeInTheDocument();
+      expect(
+        screen.getByRole('button', { name: 'Donate Now' })
+      ).toBeInTheDocument();
+    });
+
+    it('still accepts donations just before the deadline', () => {
+      renderWithDeadline(NOW + 30_000);
+      expect(
+        screen.getByText('closes in less than a minute')
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole('button', { name: 'Donate Now' })
+      ).toBeInTheDocument();
+    });
+
+    it('shows Ended and hides the donate button at the deadline', () => {
+      renderWithDeadline(NOW);
+      expect(screen.getByText('Ended')).toBeInTheDocument();
+      expect(
+        screen.queryByRole('button', { name: 'Donate Now' })
+      ).not.toBeInTheDocument();
+    });
+
+    it('hides the donate button after the deadline', () => {
+      renderWithDeadline(NOW - DAY);
+      expect(screen.getByText('Ended')).toBeInTheDocument();
+      expect(
+        screen.queryByRole('button', { name: 'Donate Now' })
+      ).not.toBeInTheDocument();
+    });
+
+    it('keeps the donate button when the pool has no deadline', () => {
+      renderWithDeadline(null);
+      expect(
+        screen.queryByText('Application deadline')
+      ).not.toBeInTheDocument();
+      expect(
+        screen.getByRole('button', { name: 'Donate Now' })
+      ).toBeInTheDocument();
+    });
+
+    it('shows the refund deadline converted from the ledger sequence', async () => {
+      // 17280 ledgers * 5s = 1 day after the latest ledger
+      mockGetPoolDeadline.mockResolvedValue(1000 + 17280);
+      mockGetLatestLedger.mockResolvedValue({
+        sequence: 1000,
+        closeTime: NOW / 1000,
+      });
+      renderWithDeadline(null);
+
+      expect(
+        await screen.findByText('Refunds available until')
+      ).toBeInTheDocument();
+      expect(mockGetPoolDeadline).toHaveBeenCalledWith(404);
+      expect(screen.getByText('in 1 day')).toBeInTheDocument();
+    });
+
+    it('marks the refund window as ended once its ledger has passed', async () => {
+      mockGetPoolDeadline.mockResolvedValue(500);
+      mockGetLatestLedger.mockResolvedValue({
+        sequence: 1000,
+        closeTime: NOW / 1000,
+      });
+      renderWithDeadline(null);
+
+      expect(
+        await screen.findByText('Refunds available until')
+      ).toBeInTheDocument();
+      expect(screen.getByText('Ended')).toBeInTheDocument();
+    });
+
+    it('hides the refund deadline when the contract read fails', async () => {
+      jest.spyOn(console, 'error').mockImplementation(() => {});
+      mockGetPoolDeadline.mockRejectedValue(new Error('rpc down'));
+      renderWithDeadline(null);
+
+      await waitFor(() => expect(mockGetPoolDeadline).toHaveBeenCalled());
+      expect(
+        screen.queryByText('Refunds available until')
+      ).not.toBeInTheDocument();
     });
   });
 });
