@@ -322,7 +322,15 @@ function PoolDetailPageContent() {
                 Pool Creator
               </h2>
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <WalletAddress address={pool.creator} />
+                <div className="flex flex-wrap items-center gap-3">
+                  <WalletAddress address={pool.creator} />
+                  <Link
+                    href={`/creators/${pool.creator}`}
+                    className="text-xs font-medium text-brand-600 hover:underline"
+                  >
+                    View creator profile
+                  </Link>
+                </div>
                 {isOwner && (
                   <div className="flex gap-2">
                     <Link
