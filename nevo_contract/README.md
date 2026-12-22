@@ -21,7 +21,7 @@ Nevo is a Soroban-based smart contract that enables decentralized donation pools
 ```
 nevo_contract/
 ├── contracts/
-│   └── hello-world/
+│   └── nevo/
 │       ├── src/
 │       │   ├── lib.rs                        # Main contract implementation
 │       │   ├── test.rs                       # Core functionality tests

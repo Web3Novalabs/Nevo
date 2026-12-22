@@ -15,7 +15,7 @@ set -euo pipefail
 readonly NETWORK="testnet"
 readonly DEFAULT_IDENTITY="nevo-testnet-deployer"
 readonly WASM_TARGET="wasm32v1-none"
-readonly WASM_NAME="hello_world"
+readonly WASM_NAME="nevo"
 
 log() { printf '==> %s\n' "$*" >&2; }
 die() {
