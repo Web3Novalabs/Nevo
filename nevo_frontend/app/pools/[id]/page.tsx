@@ -13,6 +13,7 @@ import { usePoolsStore } from '@/src/store/poolsStore';
 import type { Pool } from '@/src/store/poolsStore';
 import { useWalletStore } from '@/src/store/walletStore';
 import { signTransaction } from '@/lib/stellar';
+import { parseApiError, reportError } from '@/lib/errors';
 import {
   closePool,
   submitSignedXdr,
@@ -119,7 +120,7 @@ function PoolDetailPageContent() {
     } catch (err: unknown) {
       const error = err as Error;
       toast(`Failed to withdraw funds: ${error.message}`, 'error');
-      console.error(error);
+      reportError(error, { page: 'pool-detail', action: 'withdraw' });
     } finally {
       setWithdrawStep('idle');
     }
@@ -152,7 +153,7 @@ function PoolDetailPageContent() {
       await fetchPool(Number(pool.id));
     } catch (err: unknown) {
       toast(`Failed to close pool: ${parseApiError(err)}`, 'error');
-      console.error(err);
+      reportError(err, { page: 'pool-detail', action: 'close-pool' });
     } finally {
       setIsClosing(false);
     }
@@ -187,7 +188,7 @@ function PoolDetailPageContent() {
         }
       } catch (err) {
         if (!cancelled) {
-          console.error(err);
+          reportError(err, { page: 'pool-detail', action: 'load-comments' });
           toast('Failed to load comments', 'error');
         }
       } finally {
@@ -725,7 +726,7 @@ function CommentsSection({
         prev.map((c) => (c.id === optimisticId ? mapped : c))
       );
     } catch (err) {
-      console.error(err);
+      reportError(err, { page: 'pool-detail', action: 'add-comment' });
       setComments((prev) => prev.filter((c) => c.id !== optimisticId));
       toast(parseApiError(err), 'error');
     }
@@ -764,7 +765,7 @@ function CommentsSection({
         )
       );
     } catch (err) {
-      console.error(err);
+      reportError(err, { page: 'pool-detail', action: 'add-reply' });
       setComments((prev) =>
         prev.map((c) =>
           c.id === parentId
@@ -806,7 +807,7 @@ function CommentsSection({
     try {
       await updatePoolComment(poolId, id, { text });
     } catch (err) {
-      console.error(err);
+      reportError(err, { page: 'pool-detail', action: 'edit-comment' });
       setComments(previous);
       toast(parseApiError(err), 'error');
     }
@@ -833,7 +834,7 @@ function CommentsSection({
     try {
       await deletePoolComment(poolId, id);
     } catch (err) {
-      console.error(err);
+      reportError(err, { page: 'pool-detail', action: 'delete-comment' });
       setComments(previous);
       toast(parseApiError(err), 'error');
     }
