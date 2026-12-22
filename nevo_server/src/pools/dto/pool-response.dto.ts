@@ -34,6 +34,14 @@ export class PoolResponseDto {
   @ApiProperty({ type: String, nullable: true })
   imageUrl: string | null;
 
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    maxLength: 56,
+    description: 'The indexed per-pool Stellar token contract, if configured.',
+  })
+  tokenAddress: string | null;
+
   @ApiProperty({ type: String, format: 'date-time' })
   createdAt: Date;
 

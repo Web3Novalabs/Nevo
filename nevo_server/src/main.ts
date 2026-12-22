@@ -5,7 +5,7 @@ import { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, OpenAPIObject, SwaggerModule } from '@nestjs/swagger';
 import helmet from 'helmet';
 import { AppModule } from './app.module';
-import { parseTrustProxy } from './config/environment';
+import { parseTrustProxy, shouldEnableSwagger } from './config/environment';
 
 function buildSwaggerConfig() {
   return new DocumentBuilder()
@@ -78,8 +78,15 @@ async function bootstrap() {
 
   app.enableShutdownHooks();
 
-  const document = SwaggerModule.createDocument(app, buildSwaggerConfig());
-  SwaggerModule.setup('api-docs', app, document);
+  if (
+    shouldEnableSwagger(
+      config.get<string>('NODE_ENV'),
+      config.get<string>('SWAGGER_ENABLED'),
+    )
+  ) {
+    const document = SwaggerModule.createDocument(app, buildSwaggerConfig());
+    SwaggerModule.setup('api-docs', app, document);
+  }
 
   await app.listen(process.env.PORT ?? 3000);
 }

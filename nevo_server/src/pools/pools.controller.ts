@@ -282,11 +282,30 @@ export class PoolsController {
     const pool = await this.poolsService.findByContractId(String(id));
     if (!pool) throw new NotFoundException('Pool not found');
 
-    const unsignedXdr = await this.contractService.buildDonateTransaction(
+    const { unsignedXdr } = await this.poolsService.buildDonateTx(
+      pool,
       req.user.publicKey,
-      id,
-      pool.tokenAddress,
       String(dto.amount),
+    );
+    return { unsignedXdr };
+  }
+
+  @ApiOperation({ summary: 'Build an unsigned refund for the donor' })
+  @ApiBearerAuth('bearer')
+  @ApiParam({ name: 'id', description: 'On-chain pool id (numeric).' })
+  @ApiCreatedResponse({ type: UnsignedTransactionDto })
+  @ApiNotFoundResponse({ description: 'No pool with that id.' })
+  @UseGuards(JwtAuthGuard)
+  @Post(':id/refund')
+  async refund(
+    @Param('id', ParseIntPipe) id: number,
+    @Req() req: Request & { user: JwtPayload },
+  ) {
+    const pool = await this.poolsService.findByContractId(String(id));
+    if (!pool) throw new NotFoundException('Pool not found');
+    const { unsignedXdr } = await this.poolsService.buildRefundTx(
+      pool,
+      req.user.publicKey,
     );
     return { unsignedXdr };
   }
