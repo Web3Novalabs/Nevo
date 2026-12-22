@@ -71,6 +71,10 @@ const UNCLAIMED_FEES: &str = "unclaimed_fees";
 
 // Creation fee key - stores the fee charged when creating a new pool
 const CREATION_FEE_KEY: &str = "creation_fee";
+/// Maximum creation fee `set_creation_fee` accepts (issue #1899): 10 000
+/// tokens at 7 decimals (stroops). Guards against a mistyped or malicious fee
+/// that would block all pool creation.
+const MAX_CREATION_FEE: i128 = 10_000 * 10_000_000;
 const CROWDFUNDING_TOKEN_KEY: &str = "crowdfunding_token";
 
 // Refund deadline constants
@@ -202,7 +206,7 @@ pub enum ContractError {
     AdminNotSet = 9,
     /// There are no accumulated protocol fees to claim.
     NoUnclaimedFees = 10,
-    /// Fee value is invalid (e.g. negative).
+    /// Fee value is invalid (e.g. negative, or above `MAX_CREATION_FEE`).
     InvalidFee = 11,
     /// Pool deadline has not yet passed (or grace period not elapsed).
     PoolNotExpired = 12,
@@ -2731,14 +2735,15 @@ impl Contract {
     /// Set the pool creation fee (in stroops / smallest token unit).
     ///
     /// Only the stored admin may call this function.
-    /// A fee of zero is valid (disables the creation fee).
+    /// A fee of zero is valid (disables the creation fee). The fee may not
+    /// exceed `MAX_CREATION_FEE` (see `get_max_creation_fee`).
     ///
     /// Emits exactly one `fee_upd` (`FEE_UPDATED`) event on success.
     ///
     /// # Panics
     /// - `ContractError::AdminNotSet` if no admin has been configured
     /// - `ContractError::UnauthorizedAdmin` if `admin` does not match the stored admin
-    /// - `ContractError::InvalidFee` if `fee` is negative
+    /// - `ContractError::InvalidFee` if `fee` is negative or exceeds `MAX_CREATION_FEE`
     pub fn set_creation_fee(env: Env, admin: Address, fee: i128) {
         require_not_paused(&env);
         admin.require_auth();
@@ -2753,7 +2758,7 @@ impl Contract {
             env.panic_with_error(ContractError::UnauthorizedAdmin);
         }
 
-        if fee < 0 {
+        if fee < 0 || fee > MAX_CREATION_FEE {
             env.panic_with_error(ContractError::InvalidFee);
         }
 
@@ -3558,6 +3563,16 @@ impl Contract {
         MAX_DESCRIPTION_LENGTH as u32
     }
 
+    /// Return the maximum creation fee `set_creation_fee` accepts.
+    ///
+    /// This corresponds to the compile-time constant `MAX_CREATION_FEE`
+    /// (currently 100 000 000 000, i.e. 10 000 tokens at 7 decimals).
+    /// Off-chain integrators should call this getter rather than hard-coding
+    /// the value so they remain correct if the constant is ever updated.
+    pub fn get_max_creation_fee(_env: Env) -> i128 {
+        MAX_CREATION_FEE
+    }
+
     /// Return the maximum allowed length (bytes) for pool titles.
     pub fn get_max_title_length(_env: Env) -> u32 {
         MAX_TITLE_LENGTH
@@ -3778,6 +3793,8 @@ mod test_issue_1750_missing_pool_getters;
 mod test_issue_1812_ttl_and_storage_tiers;
 #[cfg(test)]
 mod test_issue_1814_input_bounds;
+#[cfg(test)]
+mod test_issue_1899_max_creation_fee;
 #[cfg(test)]
 mod test_issue_1900_treasury;
 #[cfg(test)]
