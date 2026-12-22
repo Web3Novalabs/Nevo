@@ -1,5 +1,11 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import PoolDetailPage from '@/app/pools/[id]/page';
 import { usePoolsStore } from '@/src/store/poolsStore';
 import {
@@ -193,6 +199,39 @@ describe('PoolDetailPage', () => {
       expect(postButton).toBeDisabled();
       fireEvent.click(postButton);
       expect(mockCreatePoolComment).not.toHaveBeenCalled();
+    });
+
+    it('only labels comments as edited when updatedAt is after createdAt', async () => {
+      mockFetchPoolComments.mockResolvedValue([
+        {
+          id: 'c-new',
+          poolId: '404',
+          authorWallet: 'GAUTHOR',
+          text: 'Fresh comment',
+          parentId: null,
+          createdAt: '2024-01-01T00:00:00.000Z',
+          updatedAt: '2024-01-01T00:00:00.400Z',
+        },
+        {
+          id: 'c-edited',
+          poolId: '404',
+          authorWallet: 'GAUTHOR',
+          text: 'Changed comment',
+          parentId: null,
+          createdAt: '2024-01-01T00:00:00.000Z',
+          updatedAt: '2024-01-02T12:00:00.000Z',
+        },
+      ]);
+
+      render(<PoolDetailPage />);
+
+      const fresh = await screen.findByText('Fresh comment');
+      const edited = screen.getByText('Changed comment');
+      expect(fresh.closest('li')).not.toHaveTextContent('(edited)');
+      const label = within(edited.closest('li') as HTMLElement).getByText(
+        '(edited)'
+      );
+      expect(label).toHaveAttribute('title', expect.stringMatching(/^Edited /));
     });
   });
 });

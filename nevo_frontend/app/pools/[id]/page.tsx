@@ -992,6 +992,19 @@ function formatCommentDate(iso: string) {
   });
 }
 
+// The server sets updatedAt on insert, so allow a small gap before treating a
+// comment as edited.
+const EDIT_THRESHOLD_MS = 1000;
+
+function isCommentEdited(comment: Comment) {
+  if (!comment.updatedAt) return false;
+  return (
+    new Date(comment.updatedAt).getTime() -
+      new Date(comment.createdAt).getTime() >
+    EDIT_THRESHOLD_MS
+  );
+}
+
 function CommentItem({
   comment,
   currentUserAddress,
@@ -1025,7 +1038,14 @@ function CommentItem({
             className="text-xs text-[var(--color-text-muted)]"
           >
             {formatCommentDate(comment.createdAt)}
-            {comment.updatedAt && <span className="ml-1 italic">(edited)</span>}
+            {isCommentEdited(comment) && (
+              <span
+                className="ml-1 italic"
+                title={`Edited ${formatCommentDate(comment.updatedAt!)}`}
+              >
+                (edited)
+              </span>
+            )}
           </time>
         </div>
         {isOwn && (
