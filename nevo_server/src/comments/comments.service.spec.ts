@@ -345,7 +345,12 @@ describe('CommentsService', () => {
       reportRepo.findOne.mockResolvedValue(null);
       reportRepo.count.mockResolvedValue(1);
 
-      const res = await service.reportComment(poolId, 'c-1', otherWallet, 'spam');
+      const res = await service.reportComment(
+        poolId,
+        'c-1',
+        otherWallet,
+        'spam',
+      );
 
       expect(reportRepo.save).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -376,7 +381,7 @@ describe('CommentsService', () => {
 
     it('rejects duplicate reports from the same user with ConflictException', async () => {
       commentRepo.findOne.mockResolvedValue(makeComment());
-      reportRepo.findOne.mockResolvedValue({ id: 'rep-1' } as CommentReport);
+      reportRepo.findOne.mockResolvedValue({ id: 'rep-1' });
 
       await expect(
         service.reportComment(poolId, 'c-1', otherWallet),

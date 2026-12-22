@@ -314,10 +314,7 @@ export class PoolsService {
    * @param total The new absolute raised total (as a numeric string).
    * @returns The updated pool, or `null` if the pool is unknown.
    */
-  async setRaised(
-    contractPoolId: string,
-    total: string,
-  ): Promise<Pool | null> {
+  async setRaised(contractPoolId: string, total: string): Promise<Pool | null> {
     const pool = await this.poolRepo.findOne({ where: { contractPoolId } });
     if (!pool) return null;
     pool.raised = total;

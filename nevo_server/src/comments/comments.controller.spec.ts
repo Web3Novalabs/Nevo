@@ -1,7 +1,6 @@
 import { GUARDS_METADATA } from '@nestjs/common/constants';
 import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
-import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { AdminGuard } from '../reconciliation/admin.guard';
 import { CommentsAdminController } from './comments-admin.controller';
 import { CommentsController } from './comments.controller';
@@ -80,8 +79,8 @@ describe('CommentsController & CommentsAdminController', () => {
 
   it('delegates admin listReported, hide, and restore to CommentsService', async () => {
     commentsService.listReportedComments.mockResolvedValue([]);
-    commentsService.hideComment.mockResolvedValue({ id: 'c-1' } as never);
-    commentsService.restoreComment.mockResolvedValue({ id: 'c-1' } as never);
+    commentsService.hideComment.mockResolvedValue({ id: 'c-1' });
+    commentsService.restoreComment.mockResolvedValue({ id: 'c-1' });
 
     await adminController.listReported();
     await adminController.hide('c-1');

@@ -1,8 +1,6 @@
 import { MigrationInterface, QueryRunner } from 'typeorm';
 
-export class AddCommentReportsAndHiddenAt1800000000010
-  implements MigrationInterface
-{
+export class AddCommentReportsAndHiddenAt1800000000010 implements MigrationInterface {
   name = 'AddCommentReportsAndHiddenAt1800000000010';
 
   public async up(queryRunner: QueryRunner): Promise<void> {

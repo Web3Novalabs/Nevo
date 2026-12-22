@@ -155,9 +155,7 @@ describe('FilterPoolsDto (GET /pools query contract)', () => {
       .get('/pools')
       .query({ category: `  ${category}  ` })
       .expect(200);
-    expect(findAll).toHaveBeenCalledWith(
-      expect.objectContaining({ category }),
-    );
+    expect(findAll).toHaveBeenCalledWith(expect.objectContaining({ category }));
   });
 
   it('rejects category longer than 100 characters with 400', async () => {

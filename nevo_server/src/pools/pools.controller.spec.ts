@@ -201,7 +201,10 @@ describe('PoolsController (create — Issue #1696)', () => {
   // ── (1) Unauthenticated request returns 401 ──────────────────────────────
 
   it('rejects an unauthenticated POST /pools with 401', async () => {
-    await request(app.getHttpServer()).post('/pools').send(validBody).expect(401);
+    await request(app.getHttpServer())
+      .post('/pools')
+      .send(validBody)
+      .expect(401);
 
     expect(poolsService.findByContractId).not.toHaveBeenCalled();
     expect(contractService.getPoolOnChain).not.toHaveBeenCalled();

@@ -121,6 +121,7 @@ async function buildService(
   };
 
   const mockConfigService = {
+    get: jest.fn().mockReturnValue(undefined),
     getOrThrow: jest.fn().mockImplementation((key: string) => {
       if (key === 'TOKEN_ADDRESS') return 'CTOKENADDRESS';
       throw new Error(`Configuration key "${key}" does not exist`);
@@ -1025,7 +1026,9 @@ describe('PoolsService', () => {
       expect(qb.update).toHaveBeenCalledWith(Pool);
       const [setArg] = qb.set.mock.calls[0];
       expect(setArg.raised()).toBe('raised + :amount');
-      expect(qb.where).toHaveBeenCalledWith('contract_pool_id = :id', { id: '1' });
+      expect(qb.where).toHaveBeenCalledWith('contract_pool_id = :id', {
+        id: '1',
+      });
       expect(qb.setParameter).toHaveBeenCalledWith('amount', '500');
       expect(qb.returning).toHaveBeenCalledWith('*');
       expect(qb.execute).toHaveBeenCalledTimes(1);

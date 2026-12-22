@@ -211,11 +211,7 @@ export class CommentsService {
   async listReportedComments(): Promise<ReportedCommentSummary[]> {
     const rows = await this.commentRepository
       .createQueryBuilder('comment')
-      .innerJoin(
-        CommentReport,
-        'report',
-        'report.comment_id = comment.id',
-      )
+      .innerJoin(CommentReport, 'report', 'report.comment_id = comment.id')
       .select('comment.id', 'id')
       .addSelect('comment.pool_id', 'poolId')
       .addSelect('comment.author_wallet', 'authorWallet')

@@ -8,10 +8,7 @@ describe('FilterPoolsDto category validation', () => {
     forbidNonWhitelisted: true,
   });
   const validate = (category: string) =>
-    pipe.transform(
-      { category },
-      { type: 'query', metatype: FilterPoolsDto },
-    );
+    pipe.transform({ category }, { type: 'query', metatype: FilterPoolsDto });
 
   it('trims the category and accepts 100 characters', async () => {
     const category = 'c'.repeat(100);
