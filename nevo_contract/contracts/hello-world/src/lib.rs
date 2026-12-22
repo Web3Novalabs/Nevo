@@ -45,6 +45,8 @@ const APPLICATION_PREFIX: &str = "a_";
 const APPLICANT_PREFIX: &str = "ap_";
 const MILESTONES_PREFIX: &str = "milestones";
 const ADMIN_KEY: &str = "admin";
+// Issue #1900: recipient of claimed protocol fees (defaults to the admin)
+const TREASURY_KEY: &str = "treasury";
 // Issue #1681: global circuit breaker flag, kept in instance storage
 const PAUSED_KEY: &str = "paused";
 const SCHOOL_REG_PREFIX: &str = "school_reg";
@@ -139,6 +141,8 @@ const AMOUNT_APPROVED: Symbol = symbol_short!("app_amt");
 const MILESTONES_SET: Symbol = symbol_short!("mile_set");
 const FUNDS_CLAIMED: Symbol = symbol_short!("fund_clmd");
 const FEES_CLAIMED: Symbol = symbol_short!("fees_clmd");
+// Issue #1900: emitted when the admin sets the protocol fee treasury
+const TREASURY_SET: Symbol = symbol_short!("trsry_set");
 const DONATION_REFUND: Symbol = symbol_short!("don_refnd");
 const DEADLINE_SET: Symbol = symbol_short!("ddln_set");
 const POOL_STATE_SET: Symbol = symbol_short!("pool_stat");
@@ -2618,6 +2622,9 @@ impl Contract {
     /// This function separates fee tracking cleanly from active token allocations.
     /// Issue #1649: fees are tracked per token, so only the fees accrued in
     /// `token_address` are paid out; other tokens' fees are left untouched.
+    /// Issue #1900: fees are paid to the configured treasury (see
+    /// [`Contract::set_treasury`]), which defaults to the admin when unset.
+    /// The `fees_clmd` event carries `(recipient, fees)`.
     ///
     /// # Arguments
     /// * `env`           - The contract environment
@@ -2657,17 +2664,66 @@ impl Contract {
             env.panic_with_error(ContractError::NoUnclaimedFees);
         }
 
-        // Transfer accumulated fees to admin
+        // Issue #1900: transfer accumulated fees to the treasury
+        let treasury = Self::get_treasury(env.clone());
         let token_client = token::Client::new(&env, &token_address);
-        token_client.transfer(&env.current_contract_address(), &admin, &fees);
+        token_client.transfer(&env.current_contract_address(), &treasury, &fees);
 
         // Reset unclaimed fees to 0
         put_instance_migrating(&env, &unclaimed_fees_key, &0i128);
 
         // Issue #954: emit fees-claimed event
-        env.events().publish((FEES_CLAIMED, admin.clone()), (fees,));
+        env.events().publish((FEES_CLAIMED, admin.clone()), (treasury, fees));
 
         fees
+    }
+
+    /// Set the address that receives claimed protocol fees (issue #1900).
+    ///
+    /// Lets protocol revenue go to e.g. a multisig treasury that is not the
+    /// operational admin key.
+    ///
+    /// Emits a `trsry_set` (`TREASURY_SET`) event with the new treasury.
+    ///
+    /// # Panics
+    /// - `ContractError::AdminNotSet` if no admin has been configured
+    /// - `ContractError::UnauthorizedAdmin` if `admin` does not match the stored admin
+    pub fn set_treasury(env: Env, admin: Address, treasury: Address) {
+        require_not_paused(&env);
+        admin.require_auth();
+
+        let admin_key = Symbol::new(&env, ADMIN_KEY);
+        let stored_admin: Address = env
+            .storage()
+            .instance()
+            .get::<_, Address>(&admin_key)
+            .unwrap_or_else(|| env.panic_with_error(ContractError::AdminNotSet));
+        if stored_admin != admin {
+            env.panic_with_error(ContractError::UnauthorizedAdmin);
+        }
+
+        let treasury_key = Symbol::new(&env, TREASURY_KEY);
+        env.storage().instance().set(&treasury_key, &treasury);
+        extend_instance_ttl(&env);
+
+        env.events().publish((TREASURY_SET,), treasury);
+    }
+
+    /// Get the address that receives claimed protocol fees (issue #1900).
+    /// Returns the admin when no treasury has been set.
+    ///
+    /// # Panics
+    /// - `ContractError::AdminNotSet` if neither a treasury nor an admin is set
+    pub fn get_treasury(env: Env) -> Address {
+        let treasury_key = Symbol::new(&env, TREASURY_KEY);
+        if let Some(treasury) = env.storage().instance().get::<_, Address>(&treasury_key) {
+            return treasury;
+        }
+        let admin_key = Symbol::new(&env, ADMIN_KEY);
+        env.storage()
+            .instance()
+            .get::<_, Address>(&admin_key)
+            .unwrap_or_else(|| env.panic_with_error(ContractError::AdminNotSet))
     }
 
     // ─── Creation Fee ─────────────────────────────────────────────────────────
@@ -3722,6 +3778,8 @@ mod test_issue_1750_missing_pool_getters;
 mod test_issue_1812_ttl_and_storage_tiers;
 #[cfg(test)]
 mod test_issue_1814_input_bounds;
+#[cfg(test)]
+mod test_issue_1900_treasury;
 #[cfg(test)]
 mod test_issue_1901_timestamp_deadlines;
 #[cfg(test)]

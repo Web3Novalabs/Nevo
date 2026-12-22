@@ -195,6 +195,7 @@ have their own TTL.
 | `admin` | instance | Platform admin address | `set_admin` |
 | `pool_count` | instance | Pool ID counter | `create_pool` |
 | `creation_fee` | instance | Fee charged on pool creation | `set_creation_fee` |
+| `treasury` | instance | Recipient of claimed protocol fees (defaults to the admin) | `set_treasury` |
 | `crowdfunding_token` | instance | Global donation token | `set_crowdfunding_token` |
 | `unclaimed_fees` | instance | Accumulated protocol fees | `claim_funds`, `create_pool_with_fee`, `claim_protocol_fees` |
 | `pool_id` (a bare `u32`) | persistent | The `Pool` record | pool lifecycle calls, `donate*`, `refund_donation`, `claim_funds` |
@@ -387,8 +388,19 @@ Returns the current `PoolState` of a pool (`Active`, `Paused`, `Completed`,
 ##### `get_unclaimed_fees(env, token) -> i128`
 Returns the protocol fees accrued in `token` that have not yet been claimed.
 Fees are tracked per token, and `claim_protocol_fees(admin, token)` pays out
-only that token's balance.
+only that token's balance, to the treasury (see `get_treasury`).
 - **Returns**: The unclaimed fee balance as `i128` (0 when none accrued)
+
+##### `set_treasury(env, admin, treasury)`
+Sets the address that receives claimed protocol fees, so revenue can go to an
+address (e.g. a multisig) other than the admin.
+- **Authorization**: Admin only
+- **Errors**: `AdminNotSet`, `UnauthorizedAdmin`
+- **Events**: Emits `trsry_set` with the treasury address
+
+##### `get_treasury(env) -> Address`
+Returns the protocol fee treasury, or the admin when no treasury has been set.
+- **Errors**: `AdminNotSet` if neither a treasury nor an admin is set
 
 ##### `get_emergency_withdrawal(env, pool_id) -> EmergencyWithdrawalRequest`
 Returns the pending emergency withdrawal request for a pool.
