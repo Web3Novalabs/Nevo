@@ -426,7 +426,7 @@ These are ad-hoc panic messages (not part of the `#[contracterror]` enum). While
 | `"Application status not found"` | `claim_funds()` | Student has no application status record | Student must apply to pool first |
 | `"Application is not approved"` | `claim_funds()` | Application status is not "Approved" | School must approve application before student can claim |
 | `"Overdraw attempt"` | `claim_funds()` | `amount_claimed + claim_amount > collected` | Cannot claim more than available collected funds |
-| `"Deadline must be in the future"` | `set_pool_deadline()` | Deadline ≤ current ledger sequence | Use a future timestamp |
+| `"Deadline must be in the future"` | `set_pool_deadline()` | Deadline ≤ current ledger timestamp | Use a future timestamp |
 | `"InvalidAmount"` | `set_pool_state()` | Amount argument is ≤ 0 | Provide positive amount |
 | `"Error(Auth, InvalidAction)"` | `admin_confirm_emergency_withdrawal()` | Caller is not the admin (legacy error) | Only admin can perform this action |
 | `"Grace period not elapsed"` | `execute_emergency_withdraw()` | Less than 24 hours have elapsed since request | Wait for grace period to complete |

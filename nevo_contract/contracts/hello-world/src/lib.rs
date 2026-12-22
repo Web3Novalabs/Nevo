@@ -73,7 +73,14 @@ const CROWDFUNDING_TOKEN_KEY: &str = "crowdfunding_token";
 
 // Refund deadline constants
 // Donors may request a refund only after the pool deadline has passed AND
-// the grace period (REFUND_GRACE_PERIOD_LEDGERS) has elapsed.
+// the grace period (REFUND_GRACE_PERIOD_SECS) has elapsed.
+// Issue #1901: refund deadlines are timestamps (seconds) compared against
+// `env.ledger().timestamp()`, so they do not depend on ledger close times.
+const POOL_DEADLINE_TS_PREFIX: &str = "pool_deadline_ts";
+const REFUND_GRACE_PERIOD_SECS: u64 = 86_400; // 24 hours
+// Legacy (pre-#1901) refund deadlines were stored as ledger sequences under
+// this key. They are still honoured, in ledger terms, until the sponsor sets
+// a new deadline.
 const POOL_DEADLINE_PREFIX: &str = "pool_deadline";
 const REFUND_GRACE_PERIOD_LEDGERS: u32 = 17_280; // ~24 hours at 5s/ledger
 
@@ -98,11 +105,11 @@ const INSTANCE_TTL_THRESHOLD: u32 = 17_280; // ~24 hours
 const INSTANCE_TTL_EXTEND: u32 = 518_400; // ~30 days
 const PERSISTENT_TTL_THRESHOLD: u32 = 17_280; // ~24 hours
 const PERSISTENT_TTL_EXTEND: u32 = 518_400; // ~30 days
-/// Maximum horizon `set_pool_deadline` accepts: 10 years of ledgers
-/// (~63 072 000 ledgers at 5 s/ledger). Bounding deadlines keeps
-/// `deadline + REFUND_GRACE_PERIOD_LEDGERS` from overflowing `u32` in
-/// `refund_donation` (release builds run with `overflow-checks = true`).
-const MAX_POOL_DEADLINE_LEDGERS: u32 = 10 * 365 * 24 * 3600 / 5;
+/// Maximum horizon `set_pool_deadline` accepts: 10 years, in seconds.
+/// Bounding deadlines keeps `deadline + REFUND_GRACE_PERIOD_SECS` from
+/// overflowing `u64` in `refund_donation` (release builds run with
+/// `overflow-checks = true`).
+const MAX_POOL_DEADLINE_SECS: u64 = 10 * 365 * 24 * 3600;
 
 // Pool metadata validation constraints
 const MAX_TITLE_LENGTH: u32 = 256;
@@ -2714,24 +2721,26 @@ impl Contract {
 
     // ─── Refund Deadline ──────────────────────────────────────────────────────
 
-    /// Set the refund deadline (as a ledger sequence number) for a pool.
+    /// Set the refund deadline (as a ledger timestamp, in seconds) for a pool.
     ///
     /// Only the pool sponsor may call this.
-    /// The deadline must be in the future (greater than the current ledger)
-    /// and no more than `MAX_POOL_DEADLINE_LEDGERS` ledgers ahead of it.
+    /// The deadline must be in the future (greater than the current ledger
+    /// timestamp) and no more than `MAX_POOL_DEADLINE_SECS` seconds ahead of it.
     ///
-    /// Issue #1664: ledger sequence is the single time base for refunds. The
-    /// refund deadline must not precede the pool's funding deadline, so a pool
-    /// can never be refundable while donations are still being accepted.
+    /// Issue #1901: timestamps are the single time base for deadlines. The
+    /// refund deadline must not precede the pool's funding deadline
+    /// (`application_deadline`), so a pool can never be refundable while
+    /// donations are still being accepted, however fast ledgers close.
+    /// Setting a deadline replaces any legacy ledger-sequence deadline.
     ///
     /// # Panics
     /// - `ContractError::PoolNotFound` if pool_id is invalid
     /// - `"Error(Auth, InvalidAction)"` if caller is not the pool sponsor
-    /// - `ContractError::DeadlineNotInFuture` if deadline <= current ledger
+    /// - `ContractError::DeadlineNotInFuture` if deadline <= current timestamp
     /// - `ContractError::DeadlineTooFar` if the deadline exceeds the maximum horizon
     /// - `ContractError::InvalidRefundDeadline` if the deadline precedes the
     ///   pool's funding deadline
-    pub fn set_pool_deadline(env: Env, pool_id: u32, deadline: u32) {
+    pub fn set_pool_deadline(env: Env, pool_id: u32, deadline: u64) {
         extend_instance_ttl(&env);
         let _pool: Pool = env
             .storage()
@@ -2741,67 +2750,68 @@ impl Contract {
 
         _pool.sponsor.require_auth();
 
-        let current_seq = env.ledger().sequence();
-        if deadline <= current_seq {
+        let now = env.ledger().timestamp();
+        if deadline <= now {
             env.panic_with_error(ContractError::DeadlineNotInFuture);
         }
-        if deadline > current_seq.saturating_add(MAX_POOL_DEADLINE_LEDGERS) {
+        if deadline > now.saturating_add(MAX_POOL_DEADLINE_SECS) {
             env.panic_with_error(ContractError::DeadlineTooFar);
         }
 
         // Issue #1664: the refund window must not open before the funding
-        // deadline. `application_deadline` is a timestamp; convert it to the
-        // ledger sequence at which it elapses so both share one time base.
-        let funding_deadline_ledger = Self::funding_deadline_ledger(&env, &_pool);
-        if deadline < funding_deadline_ledger {
+        // deadline. Both are timestamps (issue #1901), so compare directly.
+        if deadline < _pool.application_deadline {
             env.panic_with_error(ContractError::InvalidRefundDeadline);
         }
 
-        let deadline_key = (Symbol::new(&env, POOL_DEADLINE_PREFIX), pool_id);
+        let deadline_key = (Symbol::new(&env, POOL_DEADLINE_TS_PREFIX), pool_id);
         put_persistent(&env, &deadline_key, &deadline);
+        // Issue #1901: the timestamp deadline supersedes a legacy one.
+        let legacy_key = (Symbol::new(&env, POOL_DEADLINE_PREFIX), pool_id);
+        env.storage().persistent().remove(&legacy_key);
 
         // Issue #954: emit deadline-set event
         env.events()
             .publish((DEADLINE_SET, pool_id), (_pool.sponsor.clone(), deadline));
     }
 
-    /// Convert a pool's funding deadline (timestamp) to the ledger sequence at
-    /// which it elapses, using the current ledger as the reference point.
-    fn funding_deadline_ledger(env: &Env, pool: &Pool) -> u32 {
-        let now_ts = env.ledger().timestamp();
-        let now_seq = env.ledger().sequence();
-        if pool.application_deadline <= now_ts {
-            return now_seq;
-        }
-        // 5 seconds per ledger; round up so the funding window is never
-        // shortened.
-        let secs_remaining = pool.application_deadline - now_ts;
-        let ledgers_remaining = ((secs_remaining + 4) / 5) as u32;
-        now_seq.saturating_add(ledgers_remaining)
+    /// Whether `now` is past `deadline` AND the grace period after it.
+    /// `checked_add` keeps a deadline near the type's maximum from panicking
+    /// (release builds run with `overflow-checks = true`); on overflow the
+    /// grace limit can never be reached, so the grace period is treated as
+    /// elapsed.
+    fn refund_window_open(now: u64, deadline: u64, grace: u64) -> bool {
+        let grace_elapsed = deadline
+            .checked_add(grace)
+            .map_or(true, |grace_limit| now >= grace_limit);
+        now > deadline && grace_elapsed
     }
 
-    /// Get the effective refund deadline ledger for a pool.
+    /// Get the effective refund deadline timestamp (seconds) for a pool.
     ///
     /// Issue #1664: if no explicit refund deadline has been set, the refund
     /// window is derived from the funding deadline plus the grace period, so
     /// every pool has a reachable refund window.
     ///
+    /// Issue #1901: the deadline is a timestamp. A legacy ledger-sequence
+    /// deadline (set before #1901) is not a timestamp and is not returned
+    /// here; `refund_donation` keeps honouring it until a new one is set.
+    ///
     /// # Panics
     /// - `ContractError::PoolNotFound` if pool_id is invalid
-    pub fn get_pool_deadline(env: Env, pool_id: u32) -> u32 {
+    pub fn get_pool_deadline(env: Env, pool_id: u32) -> u64 {
         let pool: Pool = env
             .storage()
             .persistent()
             .get::<_, Pool>(&pool_id)
             .unwrap_or_else(|| env.panic_with_error(ContractError::PoolNotFound));
 
-        let deadline_key = (Symbol::new(&env, POOL_DEADLINE_PREFIX), pool_id);
-        if let Some(deadline) = env.storage().persistent().get::<_, u32>(&deadline_key) {
+        let deadline_key = (Symbol::new(&env, POOL_DEADLINE_TS_PREFIX), pool_id);
+        if let Some(deadline) = env.storage().persistent().get::<_, u64>(&deadline_key) {
             return deadline;
         }
 
-        Self::funding_deadline_ledger(&env, &pool)
-            .saturating_add(REFUND_GRACE_PERIOD_LEDGERS)
+        pool.application_deadline.saturating_add(REFUND_GRACE_PERIOD_SECS)
     }
 
     /// Refund a donor's contribution (issue #1808).
@@ -2813,7 +2823,7 @@ impl Contract {
     /// | Pool state | Goal met | Refund allowed when                               |
     /// |------------|----------|---------------------------------------------------|
     /// | Cancelled  | any      | immediately (no deadline or grace wait)           |
-    /// | Active     | no       | ledger is past the refund deadline **and** grace  |
+    /// | Active     | no       | time is past the refund deadline **and** grace    |
     /// | Active     | yes      | never (`InvalidPoolState`)                        |
     /// | Completed  | yes      | never (`InvalidPoolState`)                        |
     /// | Paused     | any      | never (`InvalidPoolState`)                        |
@@ -2829,7 +2839,9 @@ impl Contract {
     ///
     /// The effective refund deadline (Active pools) is the explicit
     /// `pool_deadline` if set, otherwise the funding deadline plus
-    /// `REFUND_GRACE_PERIOD_LEDGERS` (issue #1664: ledger sequence time base).
+    /// `REFUND_GRACE_PERIOD_SECS` (issue #1901: timestamp time base). A legacy
+    /// ledger-sequence deadline set before #1901 is still compared against the
+    /// ledger sequence with `REFUND_GRACE_PERIOD_LEDGERS`.
     ///
     /// A refund is always for the donor's whole contribution, so it also
     /// removes the donor from the current donor count (issue #1809), extends
@@ -2881,27 +2893,30 @@ impl Contract {
                     env.panic_with_error(ContractError::InvalidPoolState);
                 }
 
-                let deadline_key = (Symbol::new(&env, POOL_DEADLINE_PREFIX), pool_id);
-                let deadline: u32 = env
-                    .storage()
-                    .persistent()
-                    .get::<_, u32>(&deadline_key)
-                    .unwrap_or_else(|| {
-                        Self::funding_deadline_ledger(&env, &pool)
-                            .saturating_add(REFUND_GRACE_PERIOD_LEDGERS)
-                    });
-
-                let current_ledger = env.ledger().sequence();
-
                 // Deadline must have passed AND grace period must have elapsed.
-                // `checked_add` keeps a deadline near `u32::MAX` from panicking
-                // (release builds run with `overflow-checks = true`); on
-                // overflow the grace limit is past the last ledger, so the
-                // grace period is treated as elapsed.
-                let grace_elapsed = deadline
-                    .checked_add(REFUND_GRACE_PERIOD_LEDGERS)
-                    .map_or(true, |grace_limit| current_ledger >= grace_limit);
-                if current_ledger <= deadline || !grace_elapsed {
+                let deadline_key = (Symbol::new(&env, POOL_DEADLINE_TS_PREFIX), pool_id);
+                let legacy_key = (Symbol::new(&env, POOL_DEADLINE_PREFIX), pool_id);
+                let expired = match env.storage().persistent().get::<_, u64>(&deadline_key) {
+                    Some(deadline) => Self::refund_window_open(
+                        env.ledger().timestamp(),
+                        deadline,
+                        REFUND_GRACE_PERIOD_SECS,
+                    ),
+                    // Issue #1901: a legacy deadline is a ledger sequence.
+                    None => match env.storage().persistent().get::<_, u32>(&legacy_key) {
+                        Some(deadline) => Self::refund_window_open(
+                            env.ledger().sequence() as u64,
+                            deadline as u64,
+                            REFUND_GRACE_PERIOD_LEDGERS as u64,
+                        ),
+                        None => Self::refund_window_open(
+                            env.ledger().timestamp(),
+                            pool.application_deadline.saturating_add(REFUND_GRACE_PERIOD_SECS),
+                            REFUND_GRACE_PERIOD_SECS,
+                        ),
+                    },
+                };
+                if !expired {
                     env.panic_with_error(ContractError::PoolNotExpired);
                 }
             }
@@ -3443,15 +3458,26 @@ impl Contract {
         get_instance_or_legacy::<_, Address>(&env, &token_key).expect("Crowdfunding token not set")
     }
 
-    /// Return the number of ledgers a donor must wait after a pool's deadline
-    /// before `refund_donation()` will succeed.
+    /// Return the number of ledgers a donor must wait after a pool's legacy
+    /// (pre-#1901, ledger-sequence) refund deadline before `refund_donation()`
+    /// will succeed.
     ///
     /// This corresponds to the compile-time constant `REFUND_GRACE_PERIOD_LEDGERS`
-    /// (currently 17 280 ledgers, ≈ 24 hours at a 5-second ledger cadence).
-    /// Off-chain integrators should call this getter rather than hard-coding the
-    /// value so they remain correct if the constant is ever updated.
+    /// (currently 17 280 ledgers). Timestamp deadlines use
+    /// `get_refund_grace_period_secs` instead.
     pub fn get_refund_grace_period_ledgers(_env: Env) -> u32 {
         REFUND_GRACE_PERIOD_LEDGERS
+    }
+
+    /// Return the number of seconds a donor must wait after a pool's refund
+    /// deadline before `refund_donation()` will succeed (issue #1901).
+    ///
+    /// This corresponds to the compile-time constant `REFUND_GRACE_PERIOD_SECS`
+    /// (currently 86 400 seconds, i.e. 24 hours). Off-chain integrators
+    /// should call this getter rather than hard-coding the value so they
+    /// remain correct if the constant is ever updated.
+    pub fn get_refund_grace_period_secs(_env: Env) -> u64 {
+        REFUND_GRACE_PERIOD_SECS
     }
 
     /// Return the number of seconds an admin must wait after
@@ -3696,6 +3722,8 @@ mod test_issue_1750_missing_pool_getters;
 mod test_issue_1812_ttl_and_storage_tiers;
 #[cfg(test)]
 mod test_issue_1814_input_bounds;
+#[cfg(test)]
+mod test_issue_1901_timestamp_deadlines;
 #[cfg(test)]
 mod test_issues;
 #[cfg(test)]
