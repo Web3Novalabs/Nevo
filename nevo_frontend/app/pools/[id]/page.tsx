@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useParams, useRouter } from 'next/navigation';
+import { notFound, useParams, useRouter } from 'next/navigation';
 import { DonateModal } from '@/components/DonateModal';
 import { EmptyState } from '@/components/EmptyState';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
@@ -91,6 +91,7 @@ function PoolDetailPageContent() {
   const {
     currentPool: pool,
     poolLoading: loading,
+    poolNotFound,
     fetchPool,
   } = usePoolsStore();
   const [contributors, setContributors] = useState<Contributor[]>([]);
@@ -167,7 +168,7 @@ function PoolDetailPageContent() {
     const loadPool = async () => {
       const p = await fetchPool(Number(id));
       if (!p) {
-        router.replace('/pools');
+        if (!usePoolsStore.getState().poolNotFound) router.replace('/pools');
       } else {
         setContributors([]);
       }
@@ -199,6 +200,10 @@ function PoolDetailPageContent() {
       cancelled = true;
     };
   }, [id]);
+
+  if (poolNotFound) {
+    notFound();
+  }
 
   if (loading) {
     return <PoolDetailSkeleton />;

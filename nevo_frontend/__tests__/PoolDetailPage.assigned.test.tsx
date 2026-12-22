@@ -26,9 +26,14 @@ jest.mock('next/link', () => ({
   }) => <a href={href}>{children}</a>,
 }));
 
+const mockNotFound = jest.fn(() => {
+  throw new Error('NEXT_NOT_FOUND');
+});
+
 jest.mock('next/navigation', () => ({
   useParams: () => ({ id: '404' }),
   useRouter: () => ({ replace: jest.fn() }),
+  notFound: () => mockNotFound(),
 }));
 
 jest.mock('@/components/DonateModal', () => ({
@@ -58,7 +63,9 @@ jest.mock('@/components/Toast', () => ({
 }));
 
 jest.mock('@/src/store/poolsStore', () => ({
-  usePoolsStore: jest.fn(),
+  usePoolsStore: Object.assign(jest.fn(), {
+    getState: () => ({ poolNotFound: false }),
+  }),
 }));
 
 const mockWalletState: { publicKey: string | null } = { publicKey: null };
@@ -126,6 +133,19 @@ describe('PoolDetailPage', () => {
     render(<PoolDetailPage />);
 
     expect(screen.getByText('Pool not found')).toBeInTheDocument();
+  });
+
+  it('calls notFound() when the API returns 404 for the pool', () => {
+    (usePoolsStore as unknown as jest.Mock).mockReturnValue({
+      currentPool: null,
+      poolLoading: false,
+      poolNotFound: true,
+      fetchPool: jest.fn().mockResolvedValue(null),
+    });
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+
+    expect(() => render(<PoolDetailPage />)).toThrow('NEXT_NOT_FOUND');
+    expect(mockNotFound).toHaveBeenCalled();
   });
 
   describe('comments', () => {
