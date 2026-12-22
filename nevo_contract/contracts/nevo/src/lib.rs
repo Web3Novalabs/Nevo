@@ -462,6 +462,24 @@ pub struct EmergencyWithdrawalRequest {
     pub previous_state: PoolState,
 }
 
+/// Every global protocol parameter, returned in one call by
+/// [`Contract::get_config`] (issue #1903).
+///
+/// `admin` and `crowdfunding_token` are `None` until they have been set.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProtocolConfig {
+    pub admin: Option<Address>,
+    pub creation_fee: i128,
+    pub crowdfunding_token: Option<Address>,
+    pub refund_grace_period_ledgers: u32,
+    pub emergency_grace_period_secs: u64,
+    pub max_title_length: u32,
+    pub max_description_length: u32,
+    pub max_application_data_length: u32,
+    pub version: u32,
+}
+
 /// Validate an application status transition.
 ///
 /// Allowed transitions:
@@ -3486,6 +3504,26 @@ impl Contract {
         MAX_APPLICATION_DATA_LENGTH
     }
 
+    /// Return every global protocol parameter in a single call (issue #1903).
+    ///
+    /// Each field matches the corresponding individual getter; `admin` and
+    /// `crowdfunding_token` are `None` while unset instead of panicking.
+    pub fn get_config(env: Env) -> ProtocolConfig {
+        let admin_key = Symbol::new(&env, ADMIN_KEY);
+        let token_key = Symbol::new(&env, CROWDFUNDING_TOKEN_KEY);
+        ProtocolConfig {
+            admin: env.storage().instance().get::<_, Address>(&admin_key),
+            creation_fee: Self::get_creation_fee(env.clone()),
+            crowdfunding_token: get_instance_or_legacy::<_, Address>(&env, &token_key),
+            refund_grace_period_ledgers: REFUND_GRACE_PERIOD_LEDGERS,
+            emergency_grace_period_secs: GRACE_PERIOD_SECS,
+            max_title_length: MAX_TITLE_LENGTH,
+            max_description_length: MAX_DESCRIPTION_LENGTH as u32,
+            max_application_data_length: MAX_APPLICATION_DATA_LENGTH,
+            version: VERSION,
+        }
+    }
+
     // ─── Upgrade / Versioning (Issue #1657) ──────────────────────────────────
 
     /// Return the current contract release version.
@@ -3696,6 +3734,8 @@ mod test_issue_1750_missing_pool_getters;
 mod test_issue_1812_ttl_and_storage_tiers;
 #[cfg(test)]
 mod test_issue_1814_input_bounds;
+#[cfg(test)]
+mod test_issue_1903_get_config;
 #[cfg(test)]
 mod test_issues;
 #[cfg(test)]
