@@ -151,6 +151,8 @@ describe('SyncService Integration Tests', () => {
       expect(pool?.contractPoolId).toBe('pool-123');
       expect(pool?.creatorWallet).toBe('GABC123CREATOR');
       expect(pool?.goal).toBe('100000');
+      expect(pool?.title).toBe('Test Pool');
+      expect(pool?.description).toBe('Description');
       expect(pool?.status).toBe(PoolStatus.Active);
       expect(pool?.raised).toBe('0');
     });
@@ -180,6 +182,8 @@ describe('SyncService Integration Tests', () => {
 
       expect(pool).toBeDefined();
       expect(pool?.goal).toBe('75000'); // Should be updated
+      expect(pool?.title).toBe('Original Pool'); // Should be preserved
+      expect(pool?.description).toBe('Original Desc');
     });
   });
 

@@ -12,6 +12,26 @@ export class AssetTotalDto {
   amount: string;
 }
 
+export class PoolStatusCountsDto {
+  @ApiProperty({ example: 12 })
+  Active: number;
+
+  @ApiProperty({ example: 2 })
+  Paused: number;
+
+  @ApiProperty({ example: 4 })
+  Completed: number;
+
+  @ApiProperty({ example: 0 })
+  Cancelled: number;
+
+  @ApiProperty({ example: 3 })
+  Disbursed: number;
+
+  @ApiProperty({ example: 1 })
+  Closed: number;
+}
+
 export class StatsResponseDto {
   @ApiProperty({
     type: [AssetTotalDto],
@@ -24,6 +44,19 @@ export class StatsResponseDto {
 
   @ApiProperty({ example: 4, description: 'Pools with status Completed.' })
   completedPools: number;
+
+  @ApiProperty({
+    type: PoolStatusCountsDto,
+    description:
+      'Pool count for each status, including statuses with no pools.',
+  })
+  poolsByStatus: PoolStatusCountsDto;
+
+  @ApiProperty({
+    example: 7,
+    description: 'Completed, disbursed or closed pools that met their goal.',
+  })
+  fundedPools: number;
 
   @ApiProperty({
     example: 87,

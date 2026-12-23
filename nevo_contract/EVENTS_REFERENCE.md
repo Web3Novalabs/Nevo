@@ -15,9 +15,11 @@ This document provides a quick reference for all events emitted by the Nevo smar
 | Contribution | `contrib` | Emitted for token-based private donations |
 | Pool Closed | `pool_cls` | Emitted when a pool is closed |
 | Application Submitted | `app_sub` | Emitted when a student applies to a pool |
-| Sponsorship Proposed | `sp_prop` | Emitted when the current sponsor proposes a new sponsor |
-| Sponsorship Accepted | `sp_accpt` | Emitted when the proposed sponsor accepts and ownership transfers |
-| Sponsorship Cancelled | `sp_cncl` | Emitted when the current sponsor cancels a pending proposal |
+| Pool Token Set | `pool_tok` | Emitted when a pool's accepted token is configured via `set_pool_token` |
+| Pool Saved | `pool_saved` | Emitted when pool metadata/multi-sig config is updated via `save_pool` |
+| Pool School Linked | `schl_lnkd` | Emitted when a school is linked to a pool via `create_pool_for_school` |
+| Funds Withdrawn | `funds_wdwn` | Emitted when unallocated surplus funds are withdrawn via `withdraw_unallocated_funds` |
+| Donation Refunded | `don_refnd` | Emitted when a donor is refunded in full after a pool's refund window opens |
 
 ---
 
@@ -185,92 +187,161 @@ for event in env.events().all() {
 
 ---
 
-### 6. SPONSOR_PROPOSED
+### 6. POOL_TOKEN_SET
 
-**Emitted by**: `propose_sponsor()`
+**Emitted by**: `set_pool_token()`
+
+**Symbol constant**: `POOL_TOKEN_SET` (`pool_tok`)
 
 **Topics**:
-- `[0]`: Event symbol (`sp_prop`)
+- `[0]`: Event symbol (`pool_tok`)
 - `[1]`: Pool ID (u32)
 
 **Data**:
 ```rust
 (
-    current_sponsor: Address,  // Sponsor making the proposal
-    new_sponsor: Address,      // Proposed new sponsor
-    expires_ledger: u32        // Ledger sequence after which the proposal expires
+    sponsor: Address,       // Pool sponsor/creator
+    token_address: Address  // Token contract address configured for the pool
 )
 ```
 
-**Example Usage**:
+**Example**:
 ```rust
-// Watch for pending sponsorship proposals
+// Detect when a pool's accepted token is configured or changed
 for event in env.events().all() {
-    if event.topics[0] == symbol_short!("sp_prop") {
-        let pool_id = event.topics[1];
-        let (current_sponsor, new_sponsor, expires_ledger) = event.data;
-        // Notify the proposed sponsor...
+    if event.topics[0] == symbol_short!("pool_tok") {
+        let pool_id: u32 = event.topics[1];
+        let (sponsor, token): (Address, Address) = event.data;
     }
 }
 ```
 
 ---
 
-### 7. SPONSOR_ACCEPTED
+### 7. POOL_SAVED
 
-**Emitted by**: `accept_sponsor()`
+**Emitted by**: `save_pool()`
+
+**Symbol constant**: `POOL_SAVED` (`pool_saved`)
 
 **Topics**:
-- `[0]`: Event symbol (`sp_accpt`)
+- `[0]`: Event symbol (`pool_saved`)
+### 6. DONATION_REFUND
+
+**Emitted by**: `refund_donation()`
+
+**Topics**:
+- `[0]`: Event symbol (`don_refnd`)
 - `[1]`: Pool ID (u32)
 
 **Data**:
 ```rust
 (
-    old_sponsor: Address,  // Sponsor before the transfer
-    new_sponsor: Address   // Sponsor after the transfer
+    sponsor: Address,            // Pool sponsor/creator
+    description: String,         // Updated description
+    url: String,                 // Updated URL
+    image_hash: String,          // Updated image hash
+    required_signatures: u32,    // Updated multi-sig threshold
+    signer_count: usize,         // Number of signers configured
 )
 ```
 
-**Note**: Indexers should update the pool's creator/sponsor wallet to `new_sponsor` on this event.
-
-**Example Usage**:
+**Example**:
 ```rust
-// Track sponsorship transfers
+// Track pool metadata updates
 for event in env.events().all() {
-    if event.topics[0] == symbol_short!("sp_accpt") {
-        let pool_id = event.topics[1];
-        let (old_sponsor, new_sponsor) = event.data;
-        // Update pool ownership...
+    if event.topics[0] == symbol_short!("pool_saved") {
+        let pool_id: u32 = event.topics[1];
+        let (sponsor, description, url, image_hash, req_sigs, signer_count) = event.data;
     }
 }
 ```
 
 ---
 
-### 8. SPONSOR_CANCELLED
+### 8. POOL_SCHOOL_LINKED
 
-**Emitted by**: `cancel_sponsor_proposal()`
+**Emitted by**: `create_pool_for_school()`
+
+**Symbol constant**: `POOL_SCHOOL_LINKED` (`schl_lnkd`)
 
 **Topics**:
-- `[0]`: Event symbol (`sp_cncl`)
+- `[0]`: Event symbol (`schl_lnkd`)
 - `[1]`: Pool ID (u32)
 
 **Data**:
 ```rust
 (
-    current_sponsor: Address,  // Sponsor who cancelled the proposal
-    new_sponsor: Address       // Sponsor that was previously proposed
+    school: Address  // School address linked to this pool
 )
 ```
 
+**Note**: `create_pool_for_school` emits **two** events in sequence:
+  1. `pool_crtd` from the internal `create_pool` call
+  2. `schl_lnkd` after the school is linked
+
+**Example**:
+```rust
+// Detect school-pool associations
+for event in env.events().all() {
+    if event.topics[0] == symbol_short!("schl_lnkd") {
+        let pool_id: u32 = event.topics[1];
+        let (school,): (Address,) = event.data;
+    }
+}
+```
+
+---
+
+### 9. FUNDS_WITHDRAWN
+
+**Emitted by**: `withdraw_unallocated_funds()`
+
+**Symbol constant**: `FUNDS_WITHDRAWN` (`funds_wdwn`)
+
+**Topics**:
+- `[0]`: Event symbol (`funds_wdwn`)
+- `[1]`: Pool ID (u32)
+
+**Data**:
+```rust
+(
+    sponsor: Address,          // Pool sponsor who received the surplus
+    surplus_amount: i128,      // Amount transferred to the sponsor
+    remaining_collected: i128  // Pool's collected balance after the withdrawal
+)
+```
+
+**Example**:
+```rust
+// Monitor surplus withdrawals
+for event in env.events().all() {
+    if event.topics[0] == symbol_short!("funds_wdwn") {
+        let pool_id: u32 = event.topics[1];
+        let (sponsor, surplus, remaining): (Address, i128, i128) = event.data;
+    donor: Address,        // Donor who was refunded
+    amount: i128,          // Amount refunded (the donor's whole contribution)
+    donor_count: u32       // Current donor count after this refund (issue #1809)
+)
+```
+
+`donor_count` is the same value `get_donor_count(pool_id)` returns immediately
+after the refund: the number of donors that still have funds in the pool. It is
+never an unsigned underflow, because a refund only succeeds for a donor who is
+counted. Use `get_lifetime_donor_count(pool_id)` for the number of distinct
+donors who ever contributed.
+
+Earlier versions emitted only `(donor, amount)`. Consumers that read the first
+two fields positionally keep working; the third field is additive.
+
+**Privacy**: Public (donor address visible)
+
 **Example Usage**:
 ```rust
-// Track cancelled sponsorship proposals
 for event in env.events().all() {
-    if event.topics[0] == symbol_short!("sp_cncl") {
-        let pool_id = event.topics[1];
-        // Clear any pending proposal for this pool...
+    if event.topics[0] == symbol_short!("don_refnd") {
+        let (donor, amount, donor_count): (Address, i128, u32) = event.data;
+        // Process refund...
     }
 }
 ```
@@ -414,7 +485,8 @@ fn test_event_emission() {
 | Version | Date | Changes |
 |---------|------|---------|
 | 1.0.0 | May 29, 2026 | Initial event system implementation |
-| 1.0.1 | — | Documented sponsorship transfer events: `sp_prop`, `sp_accpt`, `sp_cncl`. |
+| 1.1.0 | — | Issue #1670: added `pool_tok`, `pool_saved`, `schl_lnkd`, `funds_wdwn` events for previously un-instrumented state-changing operations |
+| 1.1.0 | — | Documented `don_refnd`; it now carries the updated donor count as a third field (issue #1809). |
 
 ---
 

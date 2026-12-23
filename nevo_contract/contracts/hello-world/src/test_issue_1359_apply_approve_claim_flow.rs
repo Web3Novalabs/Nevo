@@ -4,8 +4,8 @@
 //!
 //! Covers:
 //! 1. apply_to_pool creates a pending application.
-//! 2. approve_application transitions status and sets allocation.
-//! 3. claim_funds succeeds up to the approved amount (pool.collected).
+//! 2. approve_application transitions status.
+//! 3. claim_funds succeeds up to the approved amount (set_approved_amount).
 //! 4. get_claimed_amount reflects cumulative claims.
 //! 5. Over-claiming beyond approved amount is rejected at every step.
 
@@ -195,8 +195,8 @@ fn test_wrong_school_cannot_approve() {
 
 // ─── Test 3 ───────────────────────────────────────────────────────────────────
 
-/// (3) claim_funds succeeds up to pool.collected for an approved student
-/// (approved_amount is set to pool.collected on first claim when it's 0).
+/// (3) claim_funds succeeds up to the approved amount, here all of
+/// pool.collected.
 /// Requires milestones to be set and released first (Issue #1661).
 #[test]
 fn test_claim_funds_succeeds_up_to_collected_amount() {
@@ -228,17 +228,22 @@ fn test_claim_funds_succeeds_up_to_collected_amount() {
     client.apply_to_pool(&pool_id, &student, &String::from_str(&env, "application"));
     approve_application_helper(&env, &client, pool_id, &school, &student, true);
 
-    // Set up milestones whose sum equals donated (which will become
-    // approved_amount after the first lazy initialisation). Since
-    // approved_amount is 0 until the first claim, setup_application_milestones
-    // would reject it. We therefore verify the alternative path: get_claimed_amount
-    // starts at 0 before any claim.
     assert_eq!(client.get_claimed_amount(&pool_id, &student), 0);
 
-    // The Application record must exist with zero amounts.
+    client.set_pool_token(&pool_id, &token);
+    client.set_approved_amount(&school, &pool_id, &student, &donated);
+    client.setup_application_milestones(
+        &pool_id,
+        &student,
+        &soroban_sdk::vec![&env, Milestone { amount: donated }],
+    );
+    client.release_milestone(&pool_id, &school, &student, &0);
+    client.claim_funds(&student, &pool_id, &donated, &token);
+
     let app = client.get_application(&pool_id, &student).expect("app must exist");
     assert_eq!(app.status, ApplicationStatus::Approved);
-    assert_eq!(app.amount_claimed, 0);
+    assert_eq!(app.approved_amount, donated);
+    assert_eq!(app.amount_claimed, donated);
 }
 
 // ─── Test 4 ───────────────────────────────────────────────────────────────────
@@ -474,7 +479,6 @@ fn test_negative_claim_amount_rejected() {
 }
 
 /// (5f) Claiming more than the pool has collected is rejected (OverdrawAttempt #26).
-/// Note: without milestones released, MilestonesNotReleased (#32) fires first.
 #[test]
 #[should_panic]
 fn test_over_claim_beyond_collected_is_rejected() {
@@ -505,8 +509,7 @@ fn test_over_claim_beyond_collected_is_rejected() {
     client.apply_to_pool(&pool_id, &student, &String::from_str(&env, "app"));
     approve_application_helper(&env, &client, pool_id, &school, &student, true);
 
-    // Attempting to claim more than the pool has must be rejected (either
-    // MilestonesNotReleased #32 or OverdrawAttempt #26 depending on state).
+    // Attempting to claim more than the pool has must be rejected.
     let over_claim: i128 = donated + 1;
     client.claim_funds(&student, &pool_id, &over_claim, &token);
 }

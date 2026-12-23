@@ -109,6 +109,7 @@ fn test_fee_change_does_not_retroactively_affect_existing_pools() {
     let creator = Address::generate(&env);
     let initial_balance: i128 = 1_000_000_000;
     let fee_token = create_token(&env, initial_balance, &creator);
+    client.set_crowdfunding_token(&admin, &fee_token);
     let token_client = soroban_sdk::token::Client::new(&env, &fee_token);
 
     // Pool A is created while the fee is 100.
@@ -118,7 +119,7 @@ fn test_fee_change_does_not_retroactively_affect_existing_pools() {
         &creator,
         &String::from_str(&env, "Pool A"),
         &String::from_str(&env, "Created under the original fee"),
-        &5_000_000_000u128,
+        &5_000_000_000i128,
         &200_000u64,
         &fee_token,
     );
@@ -133,7 +134,7 @@ fn test_fee_change_does_not_retroactively_affect_existing_pools() {
         &creator,
         &String::from_str(&env, "Pool B"),
         &String::from_str(&env, "Created under the updated fee"),
-        &6_000_000_000u128,
+        &6_000_000_000i128,
         &210_000u64,
         &fee_token,
     );

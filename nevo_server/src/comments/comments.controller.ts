@@ -78,8 +78,9 @@ export class CommentsController {
 
   @Patch(':commentId')
   @UseGuards(JwtAuthGuard)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @ApiBearerAuth()
-  @ApiOperation({ summary: 'Edit a comment (author or pool creator only)' })
+  @ApiOperation({ summary: 'Edit a comment (author only)' })
   @ApiParam({ name: 'id', description: 'Pool ID', type: String })
   @ApiParam({ name: 'commentId', description: 'Comment ID', type: String })
   @ApiResponse({ status: 200, description: 'Comment updated' })

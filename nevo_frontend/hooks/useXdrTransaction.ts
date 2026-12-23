@@ -2,6 +2,7 @@
 
 import { useCallback, useState } from 'react';
 import { signTransaction } from '@/lib/stellar';
+import { submitSignedXdr } from '@/lib/api-client';
 
 type TxStatus = 'idle' | 'signing' | 'submitting' | 'success' | 'error';
 
@@ -12,7 +13,7 @@ type SubmitXdrFn = (
   signedXdr: string
 ) => Promise<string | { txHash?: string; hash?: string }>;
 
-function extractUnsignedXdr(payload: XdrPayload): string {
+export function extractUnsignedXdr(payload: XdrPayload): string {
   if (typeof payload === 'string') {
     return payload;
   }
@@ -20,7 +21,7 @@ function extractUnsignedXdr(payload: XdrPayload): string {
   return payload.unsignedXdr;
 }
 
-function extractTxHash(
+export function extractTxHash(
   result: string | { txHash?: string; hash?: string }
 ): string {
   if (typeof result === 'string') {
@@ -70,8 +71,15 @@ export function useXdrTransaction() {
     []
   );
 
+  const signAndSubmit = useCallback(
+    (unsignedXdr: string, _publicKey?: string) =>
+      submit(async () => unsignedXdr, submitSignedXdr),
+    [submit]
+  );
+
   return {
     submit,
+    signAndSubmit,
     status,
     txHash,
     error,

@@ -355,6 +355,7 @@ struct TransferObserver;
 impl TransferObserver {
     pub fn transfer(env: Env, from: Address, to: Address, amount: i128) {
         let expectation: TransferExpectation = env.storage().instance().get(&0u32).unwrap();
+        let asset = env.current_contract_address();
         // Inspect pending writes through the SDK test frame during the transfer.
         env.as_contract(&from, || match expectation {
             TransferExpectation::Claim(pool, student) => {
@@ -368,7 +369,7 @@ impl TransferObserver {
                 assert_eq!(
                     env.storage()
                         .persistent()
-                        .get(&Symbol::new(&env, UNCLAIMED_FEES)),
+                        .get(&unclaimed_fees_key(&env, &asset)),
                     Some(1i128)
                 );
             }

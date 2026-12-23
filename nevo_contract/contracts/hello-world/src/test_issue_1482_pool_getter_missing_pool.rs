@@ -103,18 +103,18 @@ fn test_getters_sterve_existing_pool_after_existence_check() {
         &creator,
         &String::from_str(&env, "Existence Check Pool"),
         &String::from_str(&env, "Pool that does exist"),
-        &10_000_000_000u128,
+        &10_000_000_000i128,
         &100_000u64,
     );
 
     // An existing pool with no donations yet reports zero, not an error.
     assert_eq!(client.get_donor_count(&pool_id), 0u32);
-    assert_eq!(client.get_contribution(&pool_id, &donor), 0u128);
+    assert_eq!(client.get_contribution(&pool_id, &donor), 0i128);
 
-    client.donate(&pool_id, &donor, &100_000_000u128);
+    client.donate(&pool_id, &donor, &100_000_000i128);
 
     assert_eq!(client.get_donor_count(&pool_id), 1u32);
-    assert_eq!(client.get_contribution(&pool_id, &donor), 100_000_000u128);
+    assert_eq!(client.get_contribution(&pool_id, &donor), 100_000_000i128);
 }
 
 // -- Resource cost: full Pool read vs. existence check ---------------------
@@ -175,7 +175,7 @@ fn test_existence_check_is_cheaper_than_full_pool_read() {
         &creator,
         &String::from_str(&env, "Metering Pool"),
         &String::from_str(&env, "Pool used for read-cost metering"),
-        &10_000_000_000u128,
+        &10_000_000_000i128,
         &100_000u64,
     );
 
@@ -219,7 +219,7 @@ fn test_existence_check_agrees_with_full_pool_read() {
         &creator,
         &String::from_str(&env, "Existing Pool"),
         &String::from_str(&env, "Pool that does exist"),
-        &10_000_000_000u128,
+        &10_000_000_000i128,
         &100_000u64,
     );
 

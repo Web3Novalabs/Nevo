@@ -151,6 +151,8 @@ Endpoints (JWT + admin required; non-admins get `403`):
   "totalRaised": [{ "asset": "XLM", "amount": "1500000000" }],
   "activePools": 12,
   "completedPools": 4,
+  "poolsByStatus": {"Active": 12, "Paused": 0, "Completed": 4, "Cancelled": 0, "Disbursed": 3, "Closed": 1},
+  "fundedPools": 7,
   "uniqueDonors": 87
 }
 ```
@@ -240,3 +242,14 @@ Nest is an MIT-licensed open source project. It can grow thanks to the sponsors 
 Nest is [MIT licensed](https://github.com/nestjs/nest/blob/master/LICENSE).
 
 //
+
+### Backfill indexed pool tokens
+
+After applying the pool token address migration, use the server's existing
+database and Stellar network configuration to run
+<code>npm run backfill:pool-tokens</code> from the server directory. The command
+reports candidates without updating rows unless invoked as
+<code>npm run backfill:pool-tokens -- --apply</code>. An apply only fills rows
+that still have no token, so it cannot replace a token already captured by the
+indexer. It does not sign or submit blockchain transactions. Resolve any
+failed lookup before relying on <code>TOKEN_ADDRESS</code> for legacy pools.

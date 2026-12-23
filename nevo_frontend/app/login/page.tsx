@@ -12,11 +12,11 @@ function LoginPageContent() {
   const {
     isAuthenticated,
     loading,
-    error,
     initialize,
     connectWallet,
   } = useWalletStore();
   const [accepted, setAccepted] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const next =
     searchParams.get('next') || searchParams.get('from') || '/dashboard';
@@ -32,10 +32,11 @@ function LoginPageContent() {
   }, [loading, isAuthenticated, next, router]);
 
   async function handleAuth() {
+    setError(null);
     try {
       await connectWallet();
-    } catch {
-      // Error state is surfaced from the store.
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Connection failed');
     }
   }
 

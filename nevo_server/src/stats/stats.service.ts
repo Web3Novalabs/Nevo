@@ -41,15 +41,18 @@ export class StatsService {
         Array<{ asset: string; amount: string }>
       >(
         `SELECT asset, SUM(amount::numeric)::text AS amount
-         FROM donations GROUP BY asset ORDER BY asset`,
+         FROM donations WHERE refunded = false GROUP BY asset ORDER BY asset`,
       );
       const poolCounts = await manager.query<
-        Array<{ status: string; count: string }>
+        Array<{ status: string; count: string; funded: string }>
       >(
-        `SELECT status::text AS status, COUNT(*)::text AS count FROM pools GROUP BY status`,
+        `SELECT status::text AS status, COUNT(*)::text AS count,
+           (COUNT(*) FILTER (WHERE raised >= goal))::text AS funded
+         FROM pools GROUP BY status`,
       );
       const [donors] = await manager.query<Array<{ count: string }>>(
-        `SELECT COUNT(DISTINCT donor_wallet)::text AS count FROM donations`,
+        `SELECT COUNT(DISTINCT donor_wallet)::text AS count
+         FROM donations WHERE refunded = false`,
       );
 
       const countFor = (status: PoolStatus) =>
@@ -57,10 +60,30 @@ export class StatsService {
           poolCounts.find((row) => row.status === String(status))?.count ?? 0,
         );
 
+      const poolsByStatus = {
+        [PoolStatus.Active]: countFor(PoolStatus.Active),
+        [PoolStatus.Paused]: countFor(PoolStatus.Paused),
+        [PoolStatus.Completed]: countFor(PoolStatus.Completed),
+        [PoolStatus.Cancelled]: countFor(PoolStatus.Cancelled),
+        [PoolStatus.Disbursed]: countFor(PoolStatus.Disbursed),
+        [PoolStatus.Closed]: countFor(PoolStatus.Closed),
+      };
+      const fundedPools = [
+        PoolStatus.Completed,
+        PoolStatus.Disbursed,
+        PoolStatus.Closed,
+      ].reduce(
+        (sum, status) =>
+          sum +
+          Number(poolCounts.find((row) => row.status === status)?.funded ?? 0),
+        0,
+      );
       return {
         totalRaised: totals.map(({ asset, amount }) => ({ asset, amount })),
-        activePools: countFor(PoolStatus.Active),
-        completedPools: countFor(PoolStatus.Completed),
+        activePools: poolsByStatus.Active,
+        completedPools: poolsByStatus.Completed,
+        poolsByStatus,
+        fundedPools,
         uniqueDonors: Number(donors?.count ?? 0),
       };
     });

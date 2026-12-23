@@ -5,7 +5,7 @@ import { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, OpenAPIObject, SwaggerModule } from '@nestjs/swagger';
 import helmet from 'helmet';
 import { AppModule } from './app.module';
-import { parseTrustProxy } from './config/environment';
+import { parseTrustProxy, shouldEnableSwagger } from './config/environment';
 
 function buildSwaggerConfig() {
   return new DocumentBuilder()
@@ -50,10 +50,22 @@ async function bootstrap() {
   app.set('trust proxy', parseTrustProxy(config.get<string>('TRUST_PROXY')));
   app.use(helmet());
 
+  // Keep the largest accepted JSON request explicit. This covers signed XDR
+  // submissions while ensuring oversized payloads are rejected with 413
+  // before they reach controllers or contract services.
+  app.useBodyParser('json', { limit: '100kb' });
+
   const corsOrigins = process.env.CORS_ORIGIN ?? process.env.FRONTEND_ORIGIN;
   app.enableCors({
     origin: corsOrigins ? corsOrigins.split(',') : [],
     allowedHeaders: ['Content-Type', 'Authorization'],
+    exposedHeaders: [
+      'Retry-After',
+      'X-Request-Id',
+      'X-RateLimit-Limit',
+      'X-RateLimit-Remaining',
+      'X-RateLimit-Reset',
+    ],
   });
   //global validation pipe to validate incoming requests
   app.useGlobalPipes(
@@ -66,8 +78,15 @@ async function bootstrap() {
 
   app.enableShutdownHooks();
 
-  const document = SwaggerModule.createDocument(app, buildSwaggerConfig());
-  SwaggerModule.setup('api-docs', app, document);
+  if (
+    shouldEnableSwagger(
+      config.get<string>('NODE_ENV'),
+      config.get<string>('SWAGGER_ENABLED'),
+    )
+  ) {
+    const document = SwaggerModule.createDocument(app, buildSwaggerConfig());
+    SwaggerModule.setup('api-docs', app, document);
+  }
 
   await app.listen(process.env.PORT ?? 3000);
 }

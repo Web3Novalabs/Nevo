@@ -20,18 +20,18 @@ fn create_token(env: &Env, amount: i128, recipient: &Address) -> Address {
     token.address()
 }
 
-fn unclaimed_fees(env: &Env, contract_id: &Address) -> i128 {
+fn unclaimed_fees(env: &Env, contract_id: &Address, token: &Address) -> i128 {
     env.as_contract(contract_id, || {
         env.storage()
             .persistent()
-            .get::<_, i128>(&Symbol::new(env, UNCLAIMED_FEES))
+            .get::<_, i128>(&unclaimed_fees_key(env, token))
             .unwrap_or(0)
     })
 }
 
 fn setup_claimable(
     env: &Env,
-    collected: u128,
+    collected: i128,
 ) -> (Address, ContractClient<'_>, u32, Address, Address) {
     let contract_id = env.register(Contract, ());
     let client = ContractClient::new(env, &contract_id);
@@ -54,12 +54,8 @@ fn setup_claimable(
     let token = create_token(env, collected as i128, &contract_id);
 
     let student = Address::generate(env);
-    client.set_application_status(
-        &admin,
-        &pool_id,
-        &student,
-        &String::from_str(env, "Approved"),
-    );
+    client.apply_to_pool(&pool_id, &student, &String::from_str(env, "application"));
+    client.set_application_status(&admin, &pool_id, &student, &ApplicationStatus::Approved);
 
     (contract_id, client, pool_id, student, token)
 }
@@ -85,9 +81,9 @@ fn test_claim_funds_fee_table_truncating_integer_division() {
     ];
     let total: i128 = cases.iter().map(|(a, _, _)| *a).sum();
 
-    let (contract_id, client, pool_id, student, token) = setup_claimable(&env, total as u128);
+    let (contract_id, client, pool_id, student, token) = setup_claimable(&env, total as i128);
     let token_client = token::Client::new(&env, &token);
-    let mut fees_before = unclaimed_fees(&env, &contract_id);
+    let mut fees_before = unclaimed_fees(&env, &contract_id, &token);
     let mut student_before = token_client.balance(&student);
 
     for (claim_amount, fee, net) in cases {
@@ -98,7 +94,7 @@ fn test_claim_funds_fee_table_truncating_integer_division() {
 
         client.claim_funds(&student, &pool_id, &claim_amount, &token);
 
-        let fees_after = unclaimed_fees(&env, &contract_id);
+        let fees_after = unclaimed_fees(&env, &contract_id, &token);
         let student_after = token_client.balance(&student);
         assert_eq!(fees_after - fees_before, fee);
         assert_eq!(student_after - student_before, net);
@@ -112,7 +108,7 @@ fn test_claim_funds_fee_table_truncating_integer_division() {
 fn test_claim_funds_zero_amount_rejected() {
     let env = Env::default();
     env.mock_all_auths();
-    let (_contract_id, client, pool_id, student, token) = setup_claimable(&env, 1_000u128);
+    let (_contract_id, client, pool_id, student, token) = setup_claimable(&env, 1_000i128);
     client.claim_funds(&student, &pool_id, &0i128, &token);
 }
 
@@ -127,15 +123,15 @@ fn test_claim_funds_sub_100_fragmentation_avoids_fees() {
     let fragments: i128 = 40;
     let fragmented_total = fragment * fragments;
     let aggregate = fragmented_total;
-    let collected = (fragmented_total + aggregate) as u128;
+    let collected = (fragmented_total + aggregate) as i128;
 
     let (contract_id, client, pool_id, student, token) = setup_claimable(&env, collected);
-    let fees_start = unclaimed_fees(&env, &contract_id);
+    let fees_start = unclaimed_fees(&env, &contract_id, &token);
 
     for _ in 0..fragments {
         client.claim_funds(&student, &pool_id, &fragment, &token);
     }
-    let fees_after_fragments = unclaimed_fees(&env, &contract_id);
+    let fees_after_fragments = unclaimed_fees(&env, &contract_id, &token);
     assert_eq!(
         fees_after_fragments - fees_start,
         0,
@@ -143,7 +139,7 @@ fn test_claim_funds_sub_100_fragmentation_avoids_fees() {
     );
 
     client.claim_funds(&student, &pool_id, &aggregate, &token);
-    let fees_after_aggregate = unclaimed_fees(&env, &contract_id);
+    let fees_after_aggregate = unclaimed_fees(&env, &contract_id, &token);
     assert_eq!(
         fees_after_aggregate - fees_after_fragments,
         aggregate / 100,

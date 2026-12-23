@@ -58,10 +58,11 @@ fn test_emergency_withdrawal_at_grace_period_boundary() {
         &creator,
         &String::from_str(&env, "Emergency Test Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
+    client.donate(&pool_id, &creator, &100_000_000u128);
     client.request_emergency_withdraw(&admin, &pool_id, &token, &100_000_000i128);
 
     // Advance time exactly to grace period boundary (86400 seconds)
@@ -89,10 +90,11 @@ fn test_emergency_withdrawal_before_grace_period_fails() {
         &creator,
         &String::from_str(&env, "Emergency Test Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
+    client.donate(&pool_id, &creator, &100_000_000u128);
     client.request_emergency_withdraw(&admin, &pool_id, &token, &100_000_000i128);
 
     // Advance time to 1 second before grace period (86399 seconds)
@@ -119,12 +121,13 @@ fn test_grace_period_calculation_with_different_timestamps() {
         &creator,
         &String::from_str(&env, "Emergency Test Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
     // Set initial timestamp to a non-zero value
     env.ledger().set_timestamp(1000);
+    client.donate(&pool_id, &creator, &100_000_000u128);
     client.request_emergency_withdraw(&admin, &pool_id, &token, &100_000_000i128);
 
     // Advance time past grace period (1000 + 86400 + 1 = 87401)
@@ -152,10 +155,11 @@ fn test_emergency_withdrawal_token_transfer() {
         &creator,
         &String::from_str(&env, "Emergency Test Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
+    client.donate(&pool_id, &creator, &(withdrawal_amount as u128));
     client.request_emergency_withdraw(&admin, &pool_id, &token, &withdrawal_amount);
 
     // Advance time past grace period
@@ -193,7 +197,7 @@ fn test_contribute_to_active_pool_succeeds() {
         &creator,
         &String::from_str(&env, "Active Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
@@ -201,7 +205,7 @@ fn test_contribute_to_active_pool_succeeds() {
     client.donate_with_token(&pool_id, &donor, &token, &100_000_000i128);
 
     let pool = client.get_pool(&pool_id);
-    assert_eq!(pool.3, 100_000_000u128);
+    assert_eq!(pool.3, 100_000_000i128);
 }
 
 /// Test 2: Contribute to Closed pool fails
@@ -221,7 +225,7 @@ fn test_contribute_to_closed_pool_fails() {
         &creator,
         &String::from_str(&env, "Closed Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
@@ -250,7 +254,7 @@ fn test_contribute_to_paused_pool_fails() {
         &creator,
         &String::from_str(&env, "Paused Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
     client.set_pool_state(&pool_id, &PoolState::Paused);
@@ -276,7 +280,7 @@ fn test_contribute_to_completed_pool_fails() {
         &creator,
         &String::from_str(&env, "Completed Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
     client.set_pool_state(&pool_id, &PoolState::Completed);
@@ -302,7 +306,7 @@ fn test_contribute_to_cancelled_pool_fails() {
         &creator,
         &String::from_str(&env, "Cancelled Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
     client.set_pool_state(&pool_id, &PoolState::Cancelled);
@@ -335,11 +339,12 @@ fn test_valid_admin_requests_emergency_withdrawal() {
         &creator,
         &String::from_str(&env, "Emergency Test Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
     // Valid admin should successfully request emergency withdrawal
+    client.donate(&pool_id, &creator, &100_000_000u128);
     client.request_emergency_withdraw(&admin, &pool_id, &token, &100_000_000i128);
 
     // Verify request was stored
@@ -369,7 +374,7 @@ fn test_non_admin_request_emergency_withdrawal_fails() {
         &creator,
         &String::from_str(&env, "Emergency Test Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
@@ -379,7 +384,7 @@ fn test_non_admin_request_emergency_withdrawal_fails() {
 
 /// Test 3: Test duplicate requests fail with EmergencyWithdrawalAlreadyRequested
 #[test]
-#[should_panic(expected = "EmergencyWithdrawalAlreadyRequested")]
+#[should_panic(expected = "Error(Contract, #15)")]
 fn test_duplicate_emergency_withdrawal_request_fails() {
     let env = Env::default();
     env.mock_all_auths();
@@ -395,11 +400,12 @@ fn test_duplicate_emergency_withdrawal_request_fails() {
         &creator,
         &String::from_str(&env, "Emergency Test Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
     // First request should succeed
+    client.donate(&pool_id, &creator, &100_000_000u128);
     client.request_emergency_withdraw(&admin, &pool_id, &token, &100_000_000i128);
 
     // Second request should fail with EmergencyWithdrawalAlreadyRequested
@@ -424,10 +430,11 @@ fn test_execute_emergency_withdraw_before_grace_period_fails() {
         &creator,
         &String::from_str(&env, "Emergency Test Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
+    client.donate(&pool_id, &creator, &100_000_000u128);
     client.request_emergency_withdraw(&admin, &pool_id, &token, &100_000_000i128);
 
     // Don't advance time - should fail immediately
@@ -453,7 +460,7 @@ fn test_zero_amount_contribution_fails() {
         &creator,
         &String::from_str(&env, "Test Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
@@ -478,7 +485,7 @@ fn test_negative_amount_contribution_fails() {
         &creator,
         &String::from_str(&env, "Test Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
@@ -503,7 +510,7 @@ fn test_maximum_i128_amount_contribution_succeeds() {
         &creator,
         &String::from_str(&env, "Max Amount Pool"),
         &String::from_str(&env, "Test"),
-        &(i128::MAX as u128),
+        &(i128::MAX as i128),
         &100_000u64,
     );
 
@@ -511,7 +518,7 @@ fn test_maximum_i128_amount_contribution_succeeds() {
     client.donate_with_token(&pool_id, &donor, &token, &max_amount);
 
     let pool = client.get_pool(&pool_id);
-    assert_eq!(pool.3, max_amount as u128);
+    assert_eq!(pool.3, max_amount as i128);
 }
 
 /// Test 4: Contribution exceeding user balance fails with token transfer error
@@ -531,7 +538,7 @@ fn test_contribution_exceeding_balance_fails() {
         &creator,
         &String::from_str(&env, "Test Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
@@ -555,7 +562,7 @@ fn test_close_disbursed_pool_succeeds() {
         &creator,
         &String::from_str(&env, "Disbursed Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
@@ -584,7 +591,7 @@ fn test_close_cancelled_pool_succeeds() {
         &creator,
         &String::from_str(&env, "Cancelled Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
@@ -614,7 +621,7 @@ fn test_close_active_pool_fails() {
         &creator,
         &String::from_str(&env, "Active Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
@@ -637,7 +644,7 @@ fn test_close_paused_pool_fails() {
         &creator,
         &String::from_str(&env, "Paused Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
@@ -663,7 +670,7 @@ fn test_close_completed_pool_fails() {
         &creator,
         &String::from_str(&env, "Completed Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
@@ -689,7 +696,7 @@ fn test_close_already_closed_pool_fails() {
         &creator,
         &String::from_str(&env, "Closed Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
@@ -714,7 +721,7 @@ fn test_closed_state_persists() {
         &creator,
         &String::from_str(&env, "Test Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
@@ -754,7 +761,7 @@ fn test_setup_application_milestones_empty_panics() {
         &creator,
         &String::from_str(&env, "Milestone Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &school,
         &100_000u64,
     );
@@ -805,21 +812,21 @@ fn test_setup_application_milestones_total_mismatch_panics() {
         &creator,
         &String::from_str(&env, "Milestone Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &school,
         &100_000u64,
     );
 
     let milestones = Vec::from_array(
         &env,
-        [Milestone { amount: 100_000_000u128 }, Milestone { amount: 200_000_000u128 }],
+        [Milestone { amount: 100_000_000i128 }, Milestone { amount: 200_000_000i128 }],
     );
     client.apply_to_pool(&pool_id, &student, &String::from_str(&env, "Application"));
     approve_application_for_test(&env, &contract_id, &client, pool_id, &school, &student, true);
     client.setup_application_milestones(&pool_id, &student, &milestones);
 }
 
-/// Test 3: Milestone amounts that overflow u128 on summation panic
+/// Test 3: Milestone amounts that overflow i128 on summation panic
 #[test]
 #[should_panic(expected = "Milestone amount overflow")]
 fn test_setup_application_milestones_overflow_panics() {
@@ -838,14 +845,14 @@ fn test_setup_application_milestones_overflow_panics() {
         &creator,
         &String::from_str(&env, "Milestone Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &school,
         &100_000u64,
     );
 
     let milestones = Vec::from_array(
         &env,
-        [Milestone { amount: u128::MAX }, Milestone { amount: 1u128 }],
+        [Milestone { amount: i128::MAX }, Milestone { amount: 1i128 }],
     );
     client.apply_to_pool(&pool_id, &student, &String::from_str(&env, "Application"));
     approve_application_for_test(&env, &contract_id, &client, pool_id, &school, &student, true);
@@ -870,14 +877,14 @@ fn test_setup_and_get_milestones_round_trip() {
         &creator,
         &String::from_str(&env, "Milestone Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &school,
         &100_000u64,
     );
 
     let milestones = Vec::from_array(
         &env,
-        [Milestone { amount: 400_000_000u128 }, Milestone { amount: 600_000_000u128 }],
+        [Milestone { amount: 400_000_000i128 }, Milestone { amount: 600_000_000i128 }],
     );
     client.apply_to_pool(&pool_id, &student, &String::from_str(&env, "Application"));
     approve_application_for_test(&env, &contract_id, &client, pool_id, &school, &student, true);
@@ -938,12 +945,12 @@ fn test_setup_application_milestones_unauthorized_caller_fails() {
         &creator,
         &String::from_str(&env, "Milestone Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
     client.apply_to_pool(&pool_id, &student, &String::from_str(&env, "Application"));
 
-    let milestones = Vec::from_array(&env, [Milestone { amount: 1_000_000_000u128 }]);
+    let milestones = Vec::from_array(&env, [Milestone { amount: 1_000_000_000i128 }]);
 
     // Auth entry is signed by `impostor`, not `student` -- must fail.
     client
@@ -975,7 +982,7 @@ fn test_setup_application_milestones_reconfiguration_overwrites() {
     let student = Address::generate(&env);
     let admin = Address::generate(&env);
     let school = Address::generate(&env);
-    let goal = 1_000_000_000u128;
+    let goal = 1_000_000_000i128;
     client.set_admin(&admin);
     client.register_school(&school, &BytesN::from_array(&env, &[5u8; 32]));
     let pool_id = client.create_pool_for_school(
@@ -991,12 +998,12 @@ fn test_setup_application_milestones_reconfiguration_overwrites() {
 
     let first = Vec::from_array(
         &env,
-        [Milestone { amount: 400_000_000u128 }, Milestone { amount: 600_000_000u128 }],
+        [Milestone { amount: 400_000_000i128 }, Milestone { amount: 600_000_000i128 }],
     );
     client.setup_application_milestones(&pool_id, &student, &first);
     assert_eq!(client.get_milestones(&pool_id, &student), first);
 
-    let second = Vec::from_array(&env, [Milestone { amount: 1_000_000_000u128 }]);
+    let second = Vec::from_array(&env, [Milestone { amount: 1_000_000_000i128 }]);
     client.setup_application_milestones(&pool_id, &student, &second);
 
     let stored = client.get_milestones(&pool_id, &student);
@@ -1021,14 +1028,14 @@ fn test_setup_application_milestones_pending_application_fails() {
         &creator,
         &String::from_str(&env, "Milestone Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
     // Applied, but never approved -- apply_to_pool leaves status "Pending".
     client.apply_to_pool(&pool_id, &student, &String::from_str(&env, "Application"));
 
-    let milestones = Vec::from_array(&env, [Milestone { amount: 1_000_000_000u128 }]);
+    let milestones = Vec::from_array(&env, [Milestone { amount: 1_000_000_000i128 }]);
     client.setup_application_milestones(&pool_id, &student, &milestones);
 }
 
@@ -1052,7 +1059,7 @@ fn test_setup_application_milestones_rejected_application_fails() {
         &creator,
         &String::from_str(&env, "Milestone Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &school,
         &100_000u64,
     );
@@ -1060,7 +1067,7 @@ fn test_setup_application_milestones_rejected_application_fails() {
     client.apply_to_pool(&pool_id, &student, &String::from_str(&env, "Application"));
     approve_application_for_test(&env, &contract_id, &client, pool_id, &school, &student, false);
 
-    let milestones = Vec::from_array(&env, [Milestone { amount: 1_000_000_000u128 }]);
+    let milestones = Vec::from_array(&env, [Milestone { amount: 1_000_000_000i128 }]);
     client.setup_application_milestones(&pool_id, &student, &milestones);
 }
 
@@ -1078,7 +1085,7 @@ fn test_get_pool_deadline_defaults_to_zero() {
         &creator,
         &String::from_str(&env, "Deadline Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
@@ -1098,7 +1105,7 @@ fn test_set_and_get_pool_deadline() {
         &creator,
         &String::from_str(&env, "Deadline Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
@@ -1123,7 +1130,7 @@ fn test_set_pool_deadline_rejects_non_sponsor() {
         &creator,
         &String::from_str(&env, "Deadline Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
@@ -1155,7 +1162,7 @@ fn test_set_pool_deadline_rejects_non_future_deadline() {
         &creator,
         &String::from_str(&env, "Deadline Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
@@ -1182,7 +1189,7 @@ fn test_refund_donation_after_grace_period_succeeds() {
 
     let creator = Address::generate(&env);
     let donor = Address::generate(&env);
-    let contribution = 50_000_000u128;
+    let contribution = 50_000_000i128;
     // Fund the contract directly (mirrors the withdraw_unallocated_funds
     // regression test): `donate` only updates accounting, so the contract
     // needs a real token balance for `refund_donation`'s transfer to work.
@@ -1192,7 +1199,7 @@ fn test_refund_donation_after_grace_period_succeeds() {
         &creator,
         &String::from_str(&env, "Refund Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
     client.donate(&pool_id, &donor, &contribution);
@@ -1212,8 +1219,8 @@ fn test_refund_donation_after_grace_period_succeeds() {
 
     // Pool's collected amount and the donor's recorded contribution are both cleared.
     let pool = client.get_pool(&pool_id);
-    assert_eq!(pool.3, 0u128);
-    assert_eq!(client.get_contribution(&pool_id, &donor), 0u128);
+    assert_eq!(pool.3, 0i128);
+    assert_eq!(client.get_contribution(&pool_id, &donor), 0i128);
 }
 
 /// Test 2: Refund fails when no deadline was ever set on the pool.
@@ -1227,14 +1234,14 @@ fn test_refund_donation_no_deadline_set_fails() {
 
     let creator = Address::generate(&env);
     let donor = Address::generate(&env);
-    let contribution = 50_000_000u128;
+    let contribution = 50_000_000i128;
     let token = create_token(&env, contribution as i128, &contract_id);
 
     let pool_id = client.create_pool(
         &creator,
         &String::from_str(&env, "Refund Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
     client.donate(&pool_id, &donor, &contribution);
@@ -1260,14 +1267,14 @@ fn test_refund_donation_deadline_u32_max_minus_1_no_arithmetic_panic() {
 
     let creator = Address::generate(&env);
     let donor = Address::generate(&env);
-    let contribution = 50_000_000u128;
+    let contribution = 50_000_000i128;
     let token = create_token(&env, contribution as i128, &contract_id);
 
     let pool_id = client.create_pool(
         &creator,
         &String::from_str(&env, "Max Deadline Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
     client.donate(&pool_id, &donor, &contribution);
@@ -1297,14 +1304,14 @@ fn test_refund_donation_before_deadline_fails() {
 
     let creator = Address::generate(&env);
     let donor = Address::generate(&env);
-    let contribution = 50_000_000u128;
+    let contribution = 50_000_000i128;
     let token = create_token(&env, contribution as i128, &contract_id);
 
     let pool_id = client.create_pool(
         &creator,
         &String::from_str(&env, "Refund Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
     client.donate(&pool_id, &donor, &contribution);
@@ -1333,14 +1340,14 @@ fn test_refund_donation_within_grace_period_fails() {
 
     let creator = Address::generate(&env);
     let donor = Address::generate(&env);
-    let contribution = 50_000_000u128;
+    let contribution = 50_000_000i128;
     let token = create_token(&env, contribution as i128, &contract_id);
 
     let pool_id = client.create_pool(
         &creator,
         &String::from_str(&env, "Refund Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
     client.donate(&pool_id, &donor, &contribution);
@@ -1378,7 +1385,7 @@ fn test_refund_donation_no_contribution_fails() {
         &creator,
         &String::from_str(&env, "Refund Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
@@ -1409,7 +1416,7 @@ fn test_create_pool_for_school_succeeds_for_registered_school() {
     client.register_school(&school, &metadata_hash);
 
     let creator = Address::generate(&env);
-    let goal = 250_000_000u128;
+    let goal = 250_000_000i128;
     let pool_id = client.create_pool_for_school(
         &creator,
         &String::from_str(&env, "School Pool"),
@@ -1423,7 +1430,7 @@ fn test_create_pool_for_school_succeeds_for_registered_school() {
     let pool = client.get_pool(&pool_id);
     assert_eq!(pool.1, creator);
     assert_eq!(pool.2, goal);
-    assert_eq!(pool.3, 0u128);
+    assert_eq!(pool.3, 0i128);
 }
 
 /// Test 2: Creating a school-linked pool for an unregistered school panics.
@@ -1443,7 +1450,7 @@ fn test_create_pool_for_school_unregistered_school_fails() {
         &creator,
         &String::from_str(&env, "School Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &unregistered_school,
         &100_000u64,
     );
@@ -1464,7 +1471,7 @@ fn test_get_pool_school_fails_for_non_school_pool() {
         &creator,
         &String::from_str(&env, "Regular Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
@@ -1505,7 +1512,7 @@ fn test_first_contribution_increments_contributor_count_from_zero_to_one() {
         &creator,
         &String::from_str(&env, "Metrics Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
@@ -1515,7 +1522,7 @@ fn test_first_contribution_increments_contributor_count_from_zero_to_one() {
         "a freshly-created pool must start with zero contributors"
     );
 
-    client.donate(&pool_id, &donor, &10_000_000u128);
+    client.donate(&pool_id, &donor, &10_000_000i128);
 
     assert_eq!(
         client.get_donor_count(&pool_id),
@@ -1541,15 +1548,15 @@ fn test_repeat_contribution_from_same_donor_leaves_contributor_count_at_one() {
         &creator,
         &String::from_str(&env, "Metrics Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
-    client.donate(&pool_id, &donor, &10_000_000u128);
+    client.donate(&pool_id, &donor, &10_000_000i128);
     assert_eq!(client.get_donor_count(&pool_id), 1);
 
     // Same donor contributes again -- must not be counted as a new contributor.
-    client.donate(&pool_id, &donor, &5_000_000u128);
+    client.donate(&pool_id, &donor, &5_000_000i128);
 
     assert_eq!(
         client.get_donor_count(&pool_id),
@@ -1576,15 +1583,15 @@ fn test_new_contributor_increments_contributor_count_from_one_to_two() {
         &creator,
         &String::from_str(&env, "Metrics Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
-    client.donate(&pool_id, &donor_a, &10_000_000u128);
+    client.donate(&pool_id, &donor_a, &10_000_000i128);
     assert_eq!(client.get_donor_count(&pool_id), 1);
 
     // A different contributor donates for the first time.
-    client.donate(&pool_id, &donor_b, &20_000_000u128);
+    client.donate(&pool_id, &donor_b, &20_000_000i128);
 
     assert_eq!(
         client.get_donor_count(&pool_id),
@@ -1612,18 +1619,18 @@ fn test_total_raised_accumulates_across_repeat_and_new_contributions() {
         &creator,
         &String::from_str(&env, "Metrics Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
-    assert_eq!(client.get_total_raised(&pool_id), 0u128);
+    assert_eq!(client.get_total_raised(&pool_id), 0i128);
 
-    let first_amount = 10_000_000u128;
+    let first_amount = 10_000_000i128;
     client.donate(&pool_id, &donor_a, &first_amount);
     assert_eq!(client.get_total_raised(&pool_id), first_amount);
 
     // Same contributor donates again -- must accumulate, not overwrite.
-    let second_amount = 15_000_000u128;
+    let second_amount = 15_000_000i128;
     client.donate(&pool_id, &donor_a, &second_amount);
     assert_eq!(
         client.get_total_raised(&pool_id),
@@ -1631,7 +1638,7 @@ fn test_total_raised_accumulates_across_repeat_and_new_contributions() {
     );
 
     // A different contributor's donation must also accumulate into the same total.
-    let third_amount = 7_500_000u128;
+    let third_amount = 7_500_000i128;
     client.donate(&pool_id, &donor_b, &third_amount);
     assert_eq!(
         client.get_total_raised(&pool_id),
@@ -1659,7 +1666,7 @@ fn test_last_donation_at_updates_to_current_ledger_timestamp() {
         &creator,
         &String::from_str(&env, "Metrics Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
@@ -1671,7 +1678,7 @@ fn test_last_donation_at_updates_to_current_ledger_timestamp() {
 
     let first_timestamp = 1_000u64;
     env.ledger().set_timestamp(first_timestamp);
-    client.donate(&pool_id, &donor_a, &10_000_000u128);
+    client.donate(&pool_id, &donor_a, &10_000_000i128);
 
     assert_eq!(
         client.get_last_donation_at(&pool_id),
@@ -1683,7 +1690,7 @@ fn test_last_donation_at_updates_to_current_ledger_timestamp() {
     let second_timestamp = 5_000u64;
     assert_ne!(second_timestamp, first_timestamp);
     env.ledger().set_timestamp(second_timestamp);
-    client.donate(&pool_id, &donor_b, &20_000_000u128);
+    client.donate(&pool_id, &donor_b, &20_000_000i128);
 
     assert_eq!(
         client.get_last_donation_at(&pool_id),
@@ -1695,7 +1702,7 @@ fn test_last_donation_at_updates_to_current_ledger_timestamp() {
 // ============= ISSUE #1344: GET_MILESTONES RETRIEVAL AND ORDERING TESTS =============
 //
 // Item 3 from the issue ("get_milestones reflects milestone completion state
-// changes") is skipped: `Milestone` has only an `amount: u128` field, with no
+// changes") is skipped: `Milestone` has only an `amount: i128` field, with no
 // completion state anywhere, and no function in the contract marks a
 // milestone complete. There is nothing to change or observe for that case.
 
@@ -1714,7 +1721,7 @@ fn test_get_milestones_empty_before_setup() {
         &creator,
         &String::from_str(&env, "Milestone Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
@@ -1742,7 +1749,7 @@ fn test_get_milestones_preserves_configured_order() {
         &creator,
         &String::from_str(&env, "Milestone Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &school,
         &100_000u64,
     );
@@ -1751,9 +1758,9 @@ fn test_get_milestones_preserves_configured_order() {
     let milestones = Vec::from_array(
         &env,
         [
-            Milestone { amount: 500_000_000u128 },
-            Milestone { amount: 100_000_000u128 },
-            Milestone { amount: 400_000_000u128 },
+            Milestone { amount: 500_000_000i128 },
+            Milestone { amount: 100_000_000i128 },
+            Milestone { amount: 400_000_000i128 },
         ],
     );
     client.apply_to_pool(&pool_id, &student, &String::from_str(&env, "Application"));
@@ -1762,9 +1769,9 @@ fn test_get_milestones_preserves_configured_order() {
 
     let stored = client.get_milestones(&pool_id, &student);
     assert_eq!(stored.len(), 3);
-    assert_eq!(stored.get(0).unwrap().amount, 500_000_000u128);
-    assert_eq!(stored.get(1).unwrap().amount, 100_000_000u128);
-    assert_eq!(stored.get(2).unwrap().amount, 400_000_000u128);
+    assert_eq!(stored.get(0).unwrap().amount, 500_000_000i128);
+    assert_eq!(stored.get(1).unwrap().amount, 100_000_000i128);
+    assert_eq!(stored.get(2).unwrap().amount, 400_000_000i128);
 }
 
 /// Test 3 (issue item 4): milestones for one (pool_id, student) pair don't
@@ -1789,7 +1796,7 @@ fn test_get_milestones_isolated_per_pool_and_student() {
         &creator,
         &String::from_str(&env, "Pool A"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &school,
         &100_000u64,
     );
@@ -1797,19 +1804,19 @@ fn test_get_milestones_isolated_per_pool_and_student() {
         &creator,
         &String::from_str(&env, "Pool B"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &school,
         &100_000u64,
     );
 
-    let milestones_ax = Vec::from_array(&env, [Milestone { amount: 1_000_000_000u128 }]);
+    let milestones_ax = Vec::from_array(&env, [Milestone { amount: 1_000_000_000i128 }]);
     let milestones_ay = Vec::from_array(
         &env,
-        [Milestone { amount: 300_000_000u128 }, Milestone { amount: 700_000_000u128 }],
+        [Milestone { amount: 300_000_000i128 }, Milestone { amount: 700_000_000i128 }],
     );
     let milestones_bx = Vec::from_array(
         &env,
-        [Milestone { amount: 250_000_000u128 }, Milestone { amount: 750_000_000u128 }],
+        [Milestone { amount: 250_000_000i128 }, Milestone { amount: 750_000_000i128 }],
     );
 
     // (pool_a, student_x)
@@ -1854,8 +1861,8 @@ fn test_get_milestones_large_list_not_truncated() {
     client.register_school(&school, &BytesN::from_array(&env, &[9u8; 32]));
 
     const COUNT: u32 = 200;
-    const PER_MILESTONE: u128 = 5_000_000u128;
-    let goal = PER_MILESTONE * (COUNT as u128);
+    const PER_MILESTONE: i128 = 5_000_000i128;
+    let goal = PER_MILESTONE * (COUNT as i128);
 
     let pool_id = client.create_pool_for_school(
         &creator,
@@ -1878,7 +1885,7 @@ fn test_get_milestones_large_list_not_truncated() {
     let stored = client.get_milestones(&pool_id, &student);
     assert_eq!(stored.len(), COUNT);
 
-    let mut sum: u128 = 0;
+    let mut sum: i128 = 0;
     for i in 0..stored.len() {
         sum += stored.get(i).unwrap().amount;
     }
@@ -1905,22 +1912,22 @@ fn test_pool_metrics_consistent_with_individual_contributions() {
         &creator,
         &String::from_str(&env, "Consistency Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
-    client.donate(&pool_id, &donor_a, &10_000_000u128);
-    client.donate(&pool_id, &donor_b, &20_000_000u128);
-    client.donate(&pool_id, &donor_a, &5_000_000u128);
-    client.donate(&pool_id, &donor_c, &7_000_000u128);
-    client.donate(&pool_id, &donor_b, &3_000_000u128);
+    client.donate(&pool_id, &donor_a, &10_000_000i128);
+    client.donate(&pool_id, &donor_b, &20_000_000i128);
+    client.donate(&pool_id, &donor_a, &5_000_000i128);
+    client.donate(&pool_id, &donor_c, &7_000_000i128);
+    client.donate(&pool_id, &donor_b, &3_000_000i128);
 
     let contrib_a = client.get_contribution(&pool_id, &donor_a);
     let contrib_b = client.get_contribution(&pool_id, &donor_b);
     let contrib_c = client.get_contribution(&pool_id, &donor_c);
-    assert_eq!(contrib_a, 15_000_000u128);
-    assert_eq!(contrib_b, 23_000_000u128);
-    assert_eq!(contrib_c, 7_000_000u128);
+    assert_eq!(contrib_a, 15_000_000i128);
+    assert_eq!(contrib_b, 23_000_000i128);
+    assert_eq!(contrib_c, 7_000_000i128);
 
     let sum = contrib_a + contrib_b + contrib_c;
     assert_eq!(client.get_pool(&pool_id).3, sum);
@@ -1945,12 +1952,12 @@ fn test_close_pool_preserves_contribution_state() {
         &creator,
         &String::from_str(&env, "Close Invariant Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
 
-    client.donate(&pool_id, &donor_a, &40_000_000u128);
-    client.donate(&pool_id, &donor_b, &60_000_000u128);
+    client.donate(&pool_id, &donor_a, &40_000_000i128);
+    client.donate(&pool_id, &donor_b, &60_000_000i128);
 
     let collected_before = client.get_total_raised(&pool_id);
     let donors_before = client.get_donor_count(&pool_id);
@@ -1963,8 +1970,8 @@ fn test_close_pool_preserves_contribution_state() {
     assert_eq!(pool.3, collected_before);
     assert_eq!(client.get_total_raised(&pool_id), collected_before);
     assert_eq!(client.get_donor_count(&pool_id), donors_before);
-    assert_eq!(client.get_contribution(&pool_id, &donor_a), 40_000_000u128);
-    assert_eq!(client.get_contribution(&pool_id, &donor_b), 60_000_000u128);
+    assert_eq!(client.get_contribution(&pool_id, &donor_a), 40_000_000i128);
+    assert_eq!(client.get_contribution(&pool_id, &donor_b), 60_000_000i128);
 }
 
 /// Test 3: Refunding one donor removes exactly their contribution: their
@@ -1984,15 +1991,15 @@ fn test_refund_leaves_no_orphaned_contribution() {
     let creator = Address::generate(&env);
     let donor_a = Address::generate(&env);
     let donor_b = Address::generate(&env);
-    let amount_a = 30_000_000u128;
-    let amount_b = 70_000_000u128;
+    let amount_a = 30_000_000i128;
+    let amount_b = 70_000_000i128;
     let token = create_token(&env, (amount_a + amount_b) as i128, &contract_id);
 
     let pool_id = client.create_pool(
         &creator,
         &String::from_str(&env, "Refund Consistency Pool"),
         &String::from_str(&env, "Test"),
-        &1_000_000_000u128,
+        &1_000_000_000i128,
         &100_000u64,
     );
     client.donate(&pool_id, &donor_a, &amount_a);
@@ -2005,7 +2012,7 @@ fn test_refund_leaves_no_orphaned_contribution() {
 
     client.refund_donation(&pool_id, &donor_a, &token);
 
-    assert_eq!(client.get_contribution(&pool_id, &donor_a), 0u128);
+    assert_eq!(client.get_contribution(&pool_id, &donor_a), 0i128);
     assert_eq!(client.get_contribution(&pool_id, &donor_b), amount_b);
 
     let remaining =

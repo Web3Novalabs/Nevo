@@ -17,7 +17,7 @@ use soroban_sdk::{testutils::Address as _, Address, Env};
 /// Calling the getter before `set_crowdfunding_token` has ever succeeded must
 /// panic with the exact string currently produced by the `.expect()` call.
 #[test]
-#[should_panic(expected = "Crowdfunding token not set")]
+#[should_panic(expected = "Error(Contract, #39)")]
 fn test_get_crowdfunding_token_before_configuration_panics_with_current_message() {
     let env = Env::default();
     let contract_id = env.register(Contract, ());
@@ -44,7 +44,7 @@ fn test_try_get_crowdfunding_token_before_configuration_fails() {
 /// Setting an admin alone does not configure a token: the getter must still
 /// fail with the same panic until `set_crowdfunding_token` succeeds.
 #[test]
-#[should_panic(expected = "Crowdfunding token not set")]
+#[should_panic(expected = "Error(Contract, #39)")]
 fn test_get_crowdfunding_token_panics_until_token_is_configured() {
     let env = Env::default();
     env.mock_all_auths();

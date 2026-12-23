@@ -65,6 +65,14 @@ export class Pool {
   })
   applicationDeadline: string | null;
 
+  @Column({
+    name: 'token_address',
+    type: 'varchar',
+    length: 56,
+    nullable: true,
+  })
+  tokenAddress: string | null;
+
   @Index()
   @CreateDateColumn({ name: 'created_at' })
   createdAt: Date;

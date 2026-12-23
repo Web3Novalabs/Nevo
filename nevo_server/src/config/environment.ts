@@ -101,3 +101,10 @@ export function parseTrustProxy(
   }
   return entries;
 }
+
+export function shouldEnableSwagger(
+  nodeEnv: string | undefined,
+  swaggerEnabled: string | undefined,
+): boolean {
+  return nodeEnv !== 'production' || swaggerEnabled === 'true';
+}

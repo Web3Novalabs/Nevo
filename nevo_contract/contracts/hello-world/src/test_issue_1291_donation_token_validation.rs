@@ -22,7 +22,7 @@ fn setup_pool_with_token(env: &Env) -> (ContractClient<'_>, u32, Address, Addres
         &creator,
         &String::from_str(env, "Token Pool"),
         &String::from_str(env, "Description"),
-        &1_000_000u128,
+        &1_000_000i128,
         &200_000u64,
     );
 
@@ -43,14 +43,14 @@ fn test_donate_with_token_correct_token_succeeds() {
 
     client.donate_with_token(&pool_id, &donor, &token, &1_000i128);
 
-    assert_eq!(client.get_pool(&pool_id).3, 1_000u128);
-    assert_eq!(client.get_contribution(&pool_id, &donor), 1_000u128);
+    assert_eq!(client.get_pool(&pool_id).3, 1_000i128);
+    assert_eq!(client.get_contribution(&pool_id, &donor), 1_000i128);
 }
 
 /// Donating with a token other than the pool's configured token fails with
 /// `TokenTransferFailed`.
 #[test]
-#[should_panic(expected = "TokenTransferFailed")]
+#[should_panic(expected = "Error(Contract, #28)")]
 fn test_donate_with_token_wrong_token_fails() {
     let env = Env::default();
     env.mock_all_auths();
@@ -74,7 +74,7 @@ fn test_donate_with_token_invalid_token_address_handled() {
         &creator,
         &String::from_str(&env, "No Token Configured"),
         &String::from_str(&env, "Description"),
-        &1_000_000u128,
+        &1_000_000i128,
         &200_000u64,
     );
 
@@ -83,8 +83,8 @@ fn test_donate_with_token_invalid_token_address_handled() {
 
     let res = client.try_donate_with_token(&pool_id, &donor, &invalid_token, &1_000i128);
     assert!(res.is_err(), "Donation with an invalid token address must fail");
-    assert_eq!(client.get_pool(&pool_id).3, 0u128);
-    assert_eq!(client.get_contribution(&pool_id, &donor), 0u128);
+    assert_eq!(client.get_pool(&pool_id).3, 0i128);
+    assert_eq!(client.get_contribution(&pool_id, &donor), 0i128);
 }
 
 /// A successful token donation actually moves the token balance from the
@@ -101,5 +101,5 @@ fn test_donate_with_token_transfer_mechanics() {
     let token_client = token::Client::new(&env, &token);
     assert_eq!(token_client.balance(&donor), 6_000i128);
     assert_eq!(token_client.balance(&contract_id), 4_000i128);
-    assert_eq!(client.get_pool(&pool_id).3, 4_000u128);
+    assert_eq!(client.get_pool(&pool_id).3, 4_000i128);
 }
