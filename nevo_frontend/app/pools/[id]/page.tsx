@@ -21,6 +21,7 @@ import {
   createPoolComment,
   updatePoolComment,
   deletePoolComment,
+  reportPoolComment,
 } from '@/lib/api-client';
 
 // Testnet XLM native contract address (same as api-client)
@@ -51,6 +52,7 @@ interface Comment {
   text: string;
   createdAt: string;
   updatedAt?: string;
+  hiddenAt?: string | null;
   parentId: string | null;
   replies: Comment[];
 }
@@ -64,6 +66,7 @@ interface ApiComment {
   createdAt: string;
   updatedAt?: string | null;
   deletedAt?: string | null;
+  hiddenAt?: string | null;
   replies?: ApiComment[];
 }
 
@@ -75,6 +78,7 @@ function mapApiComment(raw: ApiComment): Comment {
     text: raw.text,
     createdAt: raw.createdAt,
     updatedAt: raw.updatedAt ?? undefined,
+    hiddenAt: raw.hiddenAt ?? null,
     parentId: raw.parentId ?? null,
     replies: (raw.replies ?? []).map(mapApiComment),
   };
@@ -705,6 +709,51 @@ function CommentsSection({
   currentUserAddress,
   loading = false,
 }: CommentsSectionProps) {
+  const [reportedIds, setReportedIds] = useState<Set<string>>(new Set());
+
+  async function handleReportComment(id: string) {
+    if (!currentUserAddress) return;
+    try {
+      const result = await reportPoolComment(poolId, id);
+      setReportedIds((prev) => new Set(prev).add(id));
+      if (result.hidden) {
+        setComments((prev) =>
+          prev.map((c) => {
+            if (c.id === id) {
+              return {
+                ...c,
+                authorAddress: '',
+                text: '[This comment has been hidden]',
+                hiddenAt: new Date().toISOString(),
+              };
+            }
+            return {
+              ...c,
+              replies: c.replies.map((r) =>
+                r.id === id
+                  ? {
+                      ...r,
+                      authorAddress: '',
+                      text: '[This comment has been hidden]',
+                      hiddenAt: new Date().toISOString(),
+                    }
+                  : r
+              ),
+            };
+          })
+        );
+      }
+      toast('Comment reported', 'success');
+    } catch (err) {
+      const status = (err as { response?: { status?: number } })?.response
+        ?.status;
+      if (status === 409) {
+        setReportedIds((prev) => new Set(prev).add(id));
+      }
+      toast(parseApiError(err), 'error');
+    }
+  }
+
   async function handleAddComment(text: string) {
     if (!currentUserAddress) return;
     const optimisticId = `optimistic-${crypto.randomUUID()}`;
@@ -879,6 +928,9 @@ function CommentsSection({
               onDeleteReply={(replyId) =>
                 handleDeleteComment(replyId, true, comment.id)
               }
+              onReport={() => handleReportComment(comment.id)}
+              onReportReply={(replyId) => handleReportComment(replyId)}
+              reportedIds={reportedIds}
             />
           ))}
         </ul>
@@ -971,6 +1023,9 @@ interface CommentItemProps {
   onDelete: () => void | Promise<void>;
   onEditReply: (replyId: string, text: string) => void | Promise<void>;
   onDeleteReply: (replyId: string) => void | Promise<void>;
+  onReport?: () => void | Promise<void>;
+  onReportReply?: (replyId: string) => void | Promise<void>;
+  reportedIds?: Set<string>;
   isReply?: boolean;
 }
 
@@ -992,13 +1047,24 @@ function CommentItem({
   onDelete,
   onEditReply,
   onDeleteReply,
+  onReport,
+  onReportReply,
+  reportedIds,
   isReply = false,
 }: CommentItemProps) {
   const [showReplyForm, setShowReplyForm] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
+  const isHidden = Boolean(comment.hiddenAt);
   const isOwn =
-    currentUserAddress !== null && currentUserAddress === comment.authorAddress;
-  const shortAddress = `${comment.authorAddress.slice(0, 6)}…${comment.authorAddress.slice(-4)}`;
+    !isHidden &&
+    currentUserAddress !== null &&
+    currentUserAddress === comment.authorAddress;
+  const canReport =
+    !isHidden && currentUserAddress !== null && !isOwn && Boolean(onReport);
+  const isReported = reportedIds?.has(comment.id) ?? false;
+  const shortAddress = comment.authorAddress
+    ? `${comment.authorAddress.slice(0, 6)}…${comment.authorAddress.slice(-4)}`
+    : 'Hidden user';
 
   return (
     <li
@@ -1008,7 +1074,7 @@ function CommentItem({
         <div className="flex flex-col gap-0.5">
           <span
             className="font-mono text-xs font-medium text-brand-600"
-            title={comment.authorAddress}
+            title={comment.authorAddress || undefined}
           >
             {shortAddress}
           </span>
@@ -1020,24 +1086,39 @@ function CommentItem({
             {comment.updatedAt && <span className="ml-1 italic">(edited)</span>}
           </time>
         </div>
-        {isOwn && (
+        {(isOwn || canReport) && (
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setIsEditing(true)}
-              className="text-xs text-[var(--color-text-muted)] hover:text-brand-600 transition-colors"
-              aria-label="Edit comment"
-            >
-              Edit
-            </button>
-            <button
-              type="button"
-              onClick={() => void onDelete()}
-              className="text-xs text-[var(--color-text-muted)] hover:text-red-600 transition-colors"
-              aria-label="Delete comment"
-            >
-              Delete
-            </button>
+            {isOwn && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setIsEditing(true)}
+                  className="text-xs text-[var(--color-text-muted)] hover:text-brand-600 transition-colors"
+                  aria-label="Edit comment"
+                >
+                  Edit
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void onDelete()}
+                  className="text-xs text-[var(--color-text-muted)] hover:text-red-600 transition-colors"
+                  aria-label="Delete comment"
+                >
+                  Delete
+                </button>
+              </>
+            )}
+            {canReport && (
+              <button
+                type="button"
+                disabled={isReported}
+                onClick={() => void onReport?.()}
+                className="text-xs text-[var(--color-text-muted)] hover:text-amber-600 transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+                aria-label="Report comment"
+              >
+                {isReported ? 'Reported' : 'Report'}
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -1057,7 +1138,15 @@ function CommentItem({
           />
         </div>
       ) : (
-        <p className="mt-2 text-sm text-[var(--color-text)]">{comment.text}</p>
+        <p
+          className={`mt-2 text-sm ${
+            isHidden
+              ? 'italic text-[var(--color-text-muted)]'
+              : 'text-[var(--color-text)]'
+          }`}
+        >
+          {comment.text}
+        </p>
       )}
 
       {!isReply && (
@@ -1099,6 +1188,10 @@ function CommentItem({
                   onDelete={() => onDeleteReply(reply.id)}
                   onEditReply={() => {}}
                   onDeleteReply={() => {}}
+                  onReport={
+                    onReportReply ? () => onReportReply(reply.id) : undefined
+                  }
+                  reportedIds={reportedIds}
                   isReply
                 />
               ))}

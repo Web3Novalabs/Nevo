@@ -35,6 +35,7 @@ import { DonatePoolDto } from './dto/donate-pool.dto.js';
 import { FilterPoolsDto } from './dto/filter-pools.dto.js';
 import {
   PaginatedPoolsDto,
+  PoolCategoryCountDto,
   PoolDetailResponseDto,
   PoolResponseDto,
   UnsignedTransactionDto,
@@ -54,6 +55,20 @@ export class PoolsController {
     private readonly poolsService: PoolsService,
     private readonly contractService: ContractService,
   ) {}
+
+  @ApiOperation({
+    summary: 'List pool categories with counts',
+    description:
+      'Returns non-empty, case-normalized pool categories sorted by pool count descending.',
+  })
+  @ApiOkResponse({
+    description: 'List of categories and their pool counts.',
+    type: [PoolCategoryCountDto],
+  })
+  @Get('categories')
+  async getCategories() {
+    return this.poolsService.getCategories();
+  }
 
   @ApiOperation({
     summary: 'Get a single pool',
