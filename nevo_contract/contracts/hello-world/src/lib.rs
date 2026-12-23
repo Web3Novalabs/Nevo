@@ -100,6 +100,14 @@ const POOL_METADATA_PREFIX: &str = "metadata";
 const MAX_URL_LENGTH: usize = 256;
 const MAX_IMAGE_HASH_LENGTH: usize = 64;
 
+// Per-pool solvency ledger and per-token protocol fee ledger (Issue #1680)
+const POOL_LEDGER_PREFIX: &str = "pool_ledger";
+const TOKEN_FEE_LEDGER_PREFIX: &str = "token_fee_ledger";
+
+// Two-step sponsorship transfer
+const SPONSOR_PROPOSAL_PREFIX: &str = "sponsor_prop";
+const SPONSOR_PROPOSAL_TTL_LEDGERS: u32 = 17_280; // ~24 hours at 5s/ledger
+
 // ─── Event Topics ────────────────────────────────────────────────────────
 
 const POOL_CREATED: Symbol = symbol_short!("pool_crtd");
@@ -130,6 +138,10 @@ const EMERGENCY_WITHDRAWAL_EXECUTED: Symbol = symbol_short!("emerg_exe");
 const CONTRACT_UPGRADED: Symbol = symbol_short!("upgraded");
 // Issue #1661: milestone release tracking
 const MILESTONE_RELEASED: Symbol = symbol_short!("mile_rel");
+// Two-step sponsorship transfer
+const SPONSOR_PROPOSED: Symbol = symbol_short!("sp_prop");
+const SPONSOR_ACCEPTED: Symbol = symbol_short!("sp_accpt");
+const SPONSOR_CANCELLED: Symbol = symbol_short!("sp_cncl");
 
 /// Current contract release version. Bumped on every release so off-chain
 /// clients can detect which contract build is deployed.
@@ -223,7 +235,12 @@ pub enum ContractError {
     Insolvency = 37,
     /// `withdraw_unallocated_funds` called when no unallocated surplus remains.
     NoSurplusToWithdraw = 38,
-    CrowdfundingTokenNotSet = 36,
+    /// Neither a pool token nor the global crowdfunding token is configured.
+    CrowdfundingTokenNotSet = 39,
+    /// No pending sponsorship proposal exists for the pool.
+    NoSponsorProposal = 40,
+    /// The pending sponsorship proposal has expired (past its `expires_ledger`).
+    SponsorProposalExpired = 41,
 }
 
 // Helper functions for timestamp/deadline edge-case tests
@@ -408,6 +425,54 @@ pub struct EmergencyWithdrawalRequest {
     pub requested_by: Address,
 }
 
+/// Per-pool solvency ledger.
+///
+/// Tracks the tokens the contract has actually received for a pool
+/// (`deposited`) against every category of outflow. The pool's `available`
+/// balance is `deposited - claimed - refunded - withdrawn - emergency_out`;
+/// no sequence of outflows can move more tokens out of a pool than were
+/// deposited into it.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PoolLedger {
+    /// Token the pool's deposits and outflows are denominated in.
+    pub token: Address,
+    /// Total tokens received by the contract for this pool.
+    pub deposited: i128,
+    /// Total tokens paid out to students via `claim_funds`.
+    pub claimed: i128,
+    /// Total tokens refunded to donors via `refund_donation`.
+    pub refunded: i128,
+    /// Total unallocated surplus paid to the sponsor via `withdraw_unallocated_funds`.
+    pub withdrawn: i128,
+    /// Total tokens paid out via `execute_emergency_withdraw`.
+    pub emergency_out: i128,
+}
+
+/// Per-token protocol fee ledger, tracking accrued versus claimed fees.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TokenFeeLedger {
+    /// Fees accrued to the protocol for this token but not yet claimed.
+    pub accrued: i128,
+    /// Fees already paid out via `claim_protocol_fees`.
+    pub claimed: i128,
+}
+
+/// Pending two-step sponsorship transfer for a pool.
+///
+/// Created by `propose_sponsor` and consumed by `accept_sponsor` (or cleared
+/// by `cancel_sponsor_proposal`). Expires if not accepted before
+/// `expires_ledger`.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SponsorProposal {
+    /// Address that will become the pool sponsor once the proposal is accepted.
+    pub new_sponsor: Address,
+    /// Ledger sequence after which the proposal can no longer be accepted.
+    pub expires_ledger: u32,
+}
+
 /// Validate an application status transition.
 ///
 /// Allowed transitions:
@@ -521,6 +586,126 @@ fn released_flags(env: &Env, pool_id: u32, student: &Address) -> Vec<bool> {
         .persistent()
         .get::<_, Vec<bool>>(&released_flags_key(env, pool_id, student))
         .unwrap_or(Vec::new(env))
+}
+
+// ─── Solvency Ledger Helpers (Issue #1680) ───────────────────────────────
+
+/// Storage key for a pool's [`PoolLedger`].
+fn pool_ledger_key(env: &Env, pool_id: u32) -> (Symbol, u32) {
+    (Symbol::new(env, POOL_LEDGER_PREFIX), pool_id)
+}
+
+/// Storage key for a token's [`TokenFeeLedger`].
+fn fee_ledger_key(env: &Env, token: &Address) -> (Symbol, Address) {
+    (Symbol::new(env, TOKEN_FEE_LEDGER_PREFIX), token.clone())
+}
+
+/// A zeroed ledger for a pool, used when no inflow has been recorded yet.
+fn empty_pool_ledger(token: &Address) -> PoolLedger {
+    PoolLedger {
+        token: token.clone(),
+        deposited: 0,
+        claimed: 0,
+        refunded: 0,
+        withdrawn: 0,
+        emergency_out: 0,
+    }
+}
+
+/// The portion of a pool's deposits still available for outflow.
+fn available(ledger: &PoolLedger) -> i128 {
+    ledger.deposited - ledger.claimed - ledger.refunded - ledger.withdrawn - ledger.emergency_out
+}
+
+/// Outflow category a [`debit`] applies to.
+enum LedgerOutflow {
+    Claimed,
+    Refunded,
+    Withdrawn,
+    EmergencyOut,
+}
+
+/// Credit a token inflow (tokens the contract received for this pool).
+fn credit_deposit(env: &Env, pool_id: u32, token: &Address, amount: i128) {
+    let key = pool_ledger_key(env, pool_id);
+    let mut ledger = env
+        .storage()
+        .persistent()
+        .get::<_, PoolLedger>(&key)
+        .unwrap_or_else(|| empty_pool_ledger(token));
+    ledger.deposited = ledger
+        .deposited
+        .checked_add(amount)
+        .unwrap_or_else(|| env.panic_with_error(ContractError::AmountOverflow));
+    env.storage().persistent().set(&key, &ledger);
+    extend_persistent_ttl(env, &key);
+}
+
+/// Debit an outflow against a pool's ledger, failing with `Insolvency` when
+/// `amount` exceeds `available`.
+fn debit(env: &Env, pool_id: u32, token: &Address, kind: LedgerOutflow, amount: i128) {
+    let key = pool_ledger_key(env, pool_id);
+    let mut ledger = env
+        .storage()
+        .persistent()
+        .get::<_, PoolLedger>(&key)
+        .unwrap_or_else(|| empty_pool_ledger(token));
+    if amount > available(&ledger) {
+        env.panic_with_error(ContractError::Insolvency);
+    }
+    let slot = match kind {
+        LedgerOutflow::Claimed => &mut ledger.claimed,
+        LedgerOutflow::Refunded => &mut ledger.refunded,
+        LedgerOutflow::Withdrawn => &mut ledger.withdrawn,
+        LedgerOutflow::EmergencyOut => &mut ledger.emergency_out,
+    };
+    *slot = slot
+        .checked_add(amount)
+        .unwrap_or_else(|| env.panic_with_error(ContractError::AmountOverflow));
+    env.storage().persistent().set(&key, &ledger);
+    extend_persistent_ttl(env, &key);
+}
+
+/// Record protocol fees accrued for a token.
+fn accrue_fees(env: &Env, token: &Address, amount: i128) {
+    let key = fee_ledger_key(env, token);
+    let mut ledger = env
+        .storage()
+        .persistent()
+        .get::<_, TokenFeeLedger>(&key)
+        .unwrap_or(TokenFeeLedger {
+            accrued: 0,
+            claimed: 0,
+        });
+    ledger.accrued = ledger
+        .accrued
+        .checked_add(amount)
+        .unwrap_or_else(|| env.panic_with_error(ContractError::AmountOverflow));
+    env.storage().persistent().set(&key, &ledger);
+    extend_persistent_ttl(env, &key);
+}
+
+/// Debit a protocol fee claim, failing with `Insolvency` when `amount` exceeds
+/// the token's outstanding (accrued minus claimed) fees.
+fn debit_fees(env: &Env, token: &Address, amount: i128) {
+    let key = fee_ledger_key(env, token);
+    let mut ledger = env
+        .storage()
+        .persistent()
+        .get::<_, TokenFeeLedger>(&key)
+        .unwrap_or(TokenFeeLedger {
+            accrued: 0,
+            claimed: 0,
+        });
+    if amount > ledger.accrued - ledger.claimed {
+        env.panic_with_error(ContractError::Insolvency);
+    }
+    ledger.claimed = ledger
+        .claimed
+        .checked_add(amount)
+        .unwrap_or_else(|| env.panic_with_error(ContractError::AmountOverflow));
+    env.storage().persistent().set(&key, &ledger);
+    extend_persistent_ttl(env, &key);
 }
 
 #[contract]
@@ -1839,6 +2024,8 @@ impl Contract {
             env.panic_with_error(ContractError::NoSurplusToWithdraw);
         }
 
+        debit(&env, pool_id, &token_address, LedgerOutflow::Withdrawn, surplus);
+
         let token_client = token::Client::new(&env, &token_address);
         token_client.transfer(&env.current_contract_address(), &pool.sponsor, &surplus);
 
@@ -1966,6 +2153,12 @@ impl Contract {
         storage.set(&unclaimed_fees_key, &(current_fees + fee));
         extend_persistent_ttl(&env, &unclaimed_fees_key);
 
+        // Route the outflow through the pool ledger: the full claim (net plus
+        // the retained fee) leaves the pool's available balance, and the fee
+        // is reclassified as accrued protocol fees for the token.
+        debit(&env, pool_id, &token_address, LedgerOutflow::Claimed, claim_amount);
+        accrue_fees(&env, &token_address, fee);
+
         let token_client = token::Client::new(&env, &token_address);
         token_client.transfer(&env.current_contract_address(), &student, &net_transfer);
 
@@ -2014,6 +2207,10 @@ impl Contract {
         if fees == 0 {
             env.panic_with_error(ContractError::NoUnclaimedFees);
         }
+
+        // Route the fee payout through the per-token fee ledger: the claim
+        // cannot exceed the token's accrued-but-unclaimed fees.
+        debit_fees(&env, &token_address, fees);
 
         // Transfer accumulated fees to admin
         let token_client = token::Client::new(&env, &token_address);
@@ -2253,6 +2450,8 @@ impl Contract {
         pool.collected = pool.collected.saturating_sub(contribution);
         env.storage().persistent().set(&pool_id, &pool);
 
+        debit(&env, pool_id, &token_address, LedgerOutflow::Refunded, contribution);
+
         let token_client = token::Client::new(&env, &token_address);
         token_client.transfer(&env.current_contract_address(), &donor, &contribution);
 
@@ -2314,6 +2513,7 @@ impl Contract {
 
         let token_client = token::Client::new(&env, &token_address);
         token_client.transfer(&donor, &env.current_contract_address(), &amount);
+        credit_deposit(&env, pool_id, &token_address, amount);
 
         let new_collected = pool
             .collected
@@ -2452,6 +2652,14 @@ impl Contract {
 
         env.storage().persistent().remove(&withdrawal_key);
 
+        debit(
+            &env,
+            pool_id,
+            &request.token_address,
+            LedgerOutflow::EmergencyOut,
+            request.amount,
+        );
+
         let token_client = token::Client::new(&env, &request.token_address);
         token_client.transfer(
             &env.current_contract_address(),
@@ -2462,6 +2670,188 @@ impl Contract {
         env.events().publish(
             (EMERGENCY_WITHDRAWAL_EXECUTED, pool_id),
             (request.token_address.clone(), request.amount, request.requested_by.clone()),
+        );
+    }
+
+    // ─── Solvency Ledger Queries & Assertions (Issue #1680) ──────────────────
+
+    /// Return the solvency ledger for a pool.
+    ///
+    /// Pools that have not yet received a token inflow return a zeroed ledger
+    /// denominated in the pool's resolved token.
+    ///
+    /// # Panics
+    /// - `ContractError::PoolNotFound` if pool_id is invalid
+    pub fn get_pool_ledger(env: Env, pool_id: u32) -> PoolLedger {
+        require_pool_exists(&env, pool_id);
+        let key = pool_ledger_key(&env, pool_id);
+        if let Some(ledger) = env.storage().persistent().get::<_, PoolLedger>(&key) {
+            extend_persistent_ttl(&env, &key);
+            return ledger;
+        }
+        empty_pool_ledger(&Self::resolve_pool_token(&env, pool_id))
+    }
+
+    /// Assert that the contract holds enough of `token` to cover every pool's
+    /// available balance plus unpaid protocol fees for that token.
+    ///
+    /// Only the stored platform admin may call this. Fails with
+    /// `ContractError::Insolvency` if
+    /// `sum(available over pools) + unpaid fees > token.balance(contract)`.
+    ///
+    /// # Panics
+    /// - `ContractError::AdminNotSet` if no admin has been configured
+    /// - `ContractError::UnauthorizedAdmin` if the caller is not the stored admin
+    /// - `ContractError::Insolvency` if the pooled liabilities exceed the balance
+    pub fn assert_solvency(env: Env, token: Address) {
+        let admin_key = Symbol::new(&env, ADMIN_KEY);
+        let stored_admin: Address = env
+            .storage()
+            .instance()
+            .get::<_, Address>(&admin_key)
+            .unwrap_or_else(|| env.panic_with_error(ContractError::AdminNotSet));
+        stored_admin.require_auth();
+
+        let pool_count: u32 = env
+            .storage()
+            .instance()
+            .get::<_, u32>(&Symbol::new(&env, POOL_COUNT))
+            .unwrap_or(0);
+
+        let mut total: i128 = 0;
+        for pool_id in 1..=pool_count {
+            let key = pool_ledger_key(&env, pool_id);
+            if let Some(ledger) = env.storage().persistent().get::<_, PoolLedger>(&key) {
+                if ledger.token == token {
+                    total = total
+                        .checked_add(available(&ledger))
+                        .unwrap_or_else(|| env.panic_with_error(ContractError::AmountOverflow));
+                }
+            }
+        }
+
+        let fee_key = fee_ledger_key(&env, &token);
+        if let Some(fee) = env.storage().persistent().get::<_, TokenFeeLedger>(&fee_key) {
+            total = total
+                .checked_add(fee.accrued - fee.claimed)
+                .unwrap_or_else(|| env.panic_with_error(ContractError::AmountOverflow));
+        }
+
+        let balance = token::Client::new(&env, &token).balance(&env.current_contract_address());
+        if total > balance {
+            env.panic_with_error(ContractError::Insolvency);
+        }
+    }
+
+    // ─── Two-Step Sponsorship Transfer ───────────────────────────────────────
+
+    /// Propose a new sponsor for a pool (step one of a two-step transfer).
+    ///
+    /// Only the current pool sponsor may call this. Any previously pending
+    /// proposal for the pool is overwritten. The proposal must be accepted
+    /// before `expires_ledger` (see [`Contract::accept_sponsor`]).
+    ///
+    /// # Panics
+    /// - `ContractError::PoolNotFound` if pool_id is invalid
+    /// - Authorization error if the caller is not the current pool sponsor
+    pub fn propose_sponsor(env: Env, pool_id: u32, new_sponsor: Address) {
+        let pool: Pool = env
+            .storage()
+            .persistent()
+            .get::<_, Pool>(&pool_id)
+            .unwrap_or_else(|| env.panic_with_error(ContractError::PoolNotFound));
+
+        pool.sponsor.require_auth();
+
+        let expires_ledger = env
+            .ledger()
+            .sequence()
+            .saturating_add(SPONSOR_PROPOSAL_TTL_LEDGERS);
+        let proposal = SponsorProposal {
+            new_sponsor: new_sponsor.clone(),
+            expires_ledger,
+        };
+        let key = (Symbol::new(&env, SPONSOR_PROPOSAL_PREFIX), pool_id);
+        env.storage().persistent().set(&key, &proposal);
+        extend_persistent_ttl(&env, &key);
+
+        env.events().publish(
+            (SPONSOR_PROPOSED, pool_id),
+            (pool.sponsor.clone(), new_sponsor, expires_ledger),
+        );
+    }
+
+    /// Accept a pending sponsorship proposal (step two of a two-step transfer).
+    ///
+    /// Only the proposed `new_sponsor` may call this. On success the pool's
+    /// sponsor is updated and the proposal is removed, so the previous sponsor
+    /// immediately loses all sponsor privileges.
+    ///
+    /// # Panics
+    /// - `ContractError::NoSponsorProposal` if no proposal exists for the pool
+    /// - `ContractError::SponsorProposalExpired` if the proposal has expired
+    /// - Authorization error if the caller is not the proposed sponsor
+    pub fn accept_sponsor(env: Env, pool_id: u32) {
+        let key = (Symbol::new(&env, SPONSOR_PROPOSAL_PREFIX), pool_id);
+        let proposal: SponsorProposal = env
+            .storage()
+            .persistent()
+            .get(&key)
+            .unwrap_or_else(|| env.panic_with_error(ContractError::NoSponsorProposal));
+
+        proposal.new_sponsor.require_auth();
+
+        if env.ledger().sequence() > proposal.expires_ledger {
+            env.panic_with_error(ContractError::SponsorProposalExpired);
+        }
+
+        let mut pool: Pool = env
+            .storage()
+            .persistent()
+            .get::<_, Pool>(&pool_id)
+            .unwrap_or_else(|| env.panic_with_error(ContractError::PoolNotFound));
+        let old_sponsor = pool.sponsor.clone();
+        pool.sponsor = proposal.new_sponsor.clone();
+        env.storage().persistent().set(&pool_id, &pool);
+        extend_persistent_ttl(&env, &pool_id);
+
+        env.storage().persistent().remove(&key);
+
+        env.events().publish(
+            (SPONSOR_ACCEPTED, pool_id),
+            (old_sponsor, proposal.new_sponsor.clone()),
+        );
+    }
+
+    /// Cancel a pending sponsorship proposal.
+    ///
+    /// Only the current pool sponsor may call this.
+    ///
+    /// # Panics
+    /// - `ContractError::PoolNotFound` if pool_id is invalid
+    /// - `ContractError::NoSponsorProposal` if no proposal exists for the pool
+    /// - Authorization error if the caller is not the current pool sponsor
+    pub fn cancel_sponsor_proposal(env: Env, pool_id: u32) {
+        let pool: Pool = env
+            .storage()
+            .persistent()
+            .get::<_, Pool>(&pool_id)
+            .unwrap_or_else(|| env.panic_with_error(ContractError::PoolNotFound));
+
+        let key = (Symbol::new(&env, SPONSOR_PROPOSAL_PREFIX), pool_id);
+        let proposal: SponsorProposal = env
+            .storage()
+            .persistent()
+            .get(&key)
+            .unwrap_or_else(|| env.panic_with_error(ContractError::NoSponsorProposal));
+
+        pool.sponsor.require_auth();
+
+        env.storage().persistent().remove(&key);
+
+        env.events().publish(
+            (SPONSOR_CANCELLED, pool_id),
+            (pool.sponsor.clone(), proposal.new_sponsor.clone()),
         );
     }
 
@@ -2527,6 +2917,7 @@ impl Contract {
             env.storage()
                 .persistent()
                 .set(&unclaimed_key, &(current_unclaimed + fee));
+            accrue_fees(&env, &fee_token, fee);
 
             // Emit fee payment event
             env.events().publish((FEE_PAID,), (creator.clone(), fee));
@@ -2835,3 +3226,6 @@ mod test_issue_1650_token_resolution;
 
 
 mod test_issue_1652_application_deadline;
+
+mod test_pool_ledger_solvency;
+mod test_sponsor_transfer;

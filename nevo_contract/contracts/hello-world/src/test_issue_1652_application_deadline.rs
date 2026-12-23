@@ -1,3 +1,4 @@
+#![cfg(test)]
 //! Tests for issue #1652: `apply_to_pool` must reject applications at or
 //! after `Pool.application_deadline`, matching the guard `donate` already has.
 //!

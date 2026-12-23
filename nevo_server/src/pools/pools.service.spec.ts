@@ -156,6 +156,25 @@ describe('PoolsService', () => {
     expect(saved.imageUrl).toBe('https://example.com/img.png');
   });
 
+  // ── updateSponsor ─────────────────────────────────────────────────────────
+
+  it('repoints the creator wallet to the accepted sponsor', async () => {
+    const existing = makePool({ creatorWallet: 'GOLDSPONSOR' });
+    const { service, savedArg } = await buildService(existing);
+
+    await service.updateSponsor('1', 'GNEWSPONSOR');
+
+    expect(savedArg().creatorWallet).toBe('GNEWSPONSOR');
+  });
+
+  it('returns null for an unknown pool', async () => {
+    const { service } = await buildService(null);
+
+    const result = await service.updateSponsor('1', 'GNEWSPONSOR');
+
+    expect(result).toBeNull();
+  });
+
   // ── findAll ───────────────────────────────────────────────────────────────
 
   describe('findAll', () => {

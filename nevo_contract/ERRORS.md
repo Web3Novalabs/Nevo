@@ -45,8 +45,15 @@ These errors are encoded as numeric codes and returned via `env.panic_with_error
 | 27 | `EmergencyWithdrawalAlreadyRequested` | 409 | An emergency withdrawal request is already pending for this pool |
 | 28 | `TokenTransferFailed` | 502 | Token transfer between contract and account failed |
 | 29 | `InvalidTokenAddress` | 400 | Provided token address is invalid or not a valid contract address |
+| 37 | `Insolvency` | 422 | An outflow would exceed the pool's available (unspent) funds, or contract-wide liabilities exceed the contract's token balance |
+| 38 | `NoSurplusToWithdraw` | 404 | `withdraw_unallocated_funds` called when no unallocated surplus remains |
+| 39 | `CrowdfundingTokenNotSet` | 503 | Neither a pool token nor the global crowdfunding token is configured |
+| 40 | `NoSponsorProposal` | 404 | No pending sponsorship proposal exists for the pool |
+| 41 | `SponsorProposalExpired` | 422 | The pending sponsorship proposal has expired (past its `expires_ledger`) |
 
 > **Note on codes 24 and 26/27:** `TokenTransferFailed` and `InvalidTokenAddress` previously reused codes 21 and 24, which caused a Rust `E0081` duplicate-discriminant compile error. They now use the next free codes, 28 and 29. If you have persisted or hard-coded the old values, migrate: `TokenTransferFailed` 21 → 28, `InvalidTokenAddress` 24 → 29. Code 24 is no longer emitted by the contract.
+>
+> **Note on code 39:** `CrowdfundingTokenNotSet` previously reused code 36, colliding with `LockedFundsOverflow`. It now uses the next free code, 39. If you hard-coded the old value, migrate `CrowdfundingTokenNotSet` 36 → 39. Code 36 is `LockedFundsOverflow`.
 
 ### Functions by Error
 
@@ -411,6 +418,122 @@ try {
 
 ---
 
+#### `Insolvency` (Code 37)
+
+**Raised by:**
+- `claim_funds()` - The claim would push a pool's outflows beyond its available funds
+- `withdraw_unallocated_funds()` - The pool's locked funds exceed its collected total
+- `refund_donation()` - The refund would exceed the pool's available (unspent) funds
+- `execute_emergency_withdraw()` - The emergency outflow would exceed the pool's available funds
+- `claim_protocol_fees()` - The fee claim would exceed the accrued protocol fees
+- `assert_solvency()` - The sum of all pools' available balances plus unpaid fees exceeds the contract's token balance
+
+**Meaning:** A per-pool (or contract-wide) ledger check failed: the contract never lets an outflow exceed the funds a pool actually holds, so over-withdrawing is rejected before any token transfer. This is the on-chain solvency guard.
+
+**Frontend Handling:**
+```javascript
+try {
+  await contract.claimFunds(poolId, student, amount);
+} catch (e) {
+  if (e.errorCode === 37) {
+    showError("This pool does not have enough available funds for that amount.");
+  }
+}
+```
+
+**Server Handling:** Treat as a permanent (non-retryable) failure. Log the pool ID, token and requested amount; surface the shortfall to the caller.
+
+---
+
+#### `NoSurplusToWithdraw` (Code 38)
+
+**Raised by:**
+- `withdraw_unallocated_funds()` - No unallocated surplus remains (surplus == 0)
+
+**Meaning:** The pool has no withdrawable surplus left after accounting for locked (approved + pending) funds.
+
+**Frontend Handling:**
+```javascript
+try {
+  await contract.withdrawUnallocatedFunds(poolId);
+} catch (e) {
+  if (e.errorCode === 38) {
+    showError("There are no unallocated funds to withdraw from this pool.");
+  }
+}
+```
+
+**Server Handling:** Treat as a validation error (HTTP 404 analogy). No retry; the surplus is already zero.
+
+---
+
+#### `CrowdfundingTokenNotSet` (Code 39)
+
+**Raised by:**
+- Any operation that resolves a pool's token (e.g. `donate()`, `claim_funds()`, `get_crowdfunding_token()`) when neither a pool-specific token nor the global crowdfunding token is configured.
+
+**Meaning:** The pool has no token set via `set_pool_token()` and the global crowdfunding token was never configured with `set_crowdfunding_token()`. A token must be configured before the pool can accept or pay out funds.
+
+**Frontend Handling:**
+```javascript
+try {
+  await contract.donate(poolId, donor, amount);
+} catch (e) {
+  if (e.errorCode === 39) {
+    showError("No crowdfunding token is configured for this pool yet.");
+  }
+}
+```
+
+**Server Handling:** Treat as a configuration error (HTTP 503 analogy). Surface it to an operator; do not retry automatically.
+
+---
+
+#### `NoSponsorProposal` (Code 40)
+
+**Raised by:**
+- `accept_sponsor()` - No pending sponsorship proposal exists for the pool
+- `cancel_sponsor_proposal()` - No pending sponsorship proposal exists for the pool
+
+**Meaning:** There is no pending two-step sponsorship transfer to act on for this pool. A proposal must first be created with `propose_sponsor()`.
+
+**Frontend Handling:**
+```javascript
+try {
+  await contract.acceptSponsor(poolId);
+} catch (e) {
+  if (e.errorCode === 40) {
+    showError("There is no pending sponsorship transfer for this pool.");
+  }
+}
+```
+
+**Server Handling:** Treat as a validation error (HTTP 404 analogy). No retry.
+
+---
+
+#### `SponsorProposalExpired` (Code 41)
+
+**Raised by:**
+- `accept_sponsor()` - The pending proposal's `expires_ledger` has passed
+
+**Meaning:** The two-step sponsorship transfer was not accepted before its ledger-based expiry window elapsed. The proposed sponsor can no longer accept; the current sponsor must propose again.
+
+**Frontend Handling:**
+```javascript
+try {
+  await contract.acceptSponsor(poolId);
+} catch (e) {
+  if (e.errorCode === 41) {
+    showError("This sponsorship proposal has expired. Ask the current sponsor to propose again.");
+  }
+}
+```
+
+**Server Handling:** Treat as a permanent failure (HTTP 422 analogy). No retry; a fresh proposal is required.
+
+---
+
 ## String Panic Messages
 
 These are ad-hoc panic messages (not part of the `#[contracterror]` enum). While they should be replaced with typed errors over time, integrators should be aware of them as they may be encountered in production.
@@ -544,4 +667,5 @@ See the Contributing Guide for details.
 |---------|------|---------|
 | 1.0.0 | July 29, 2026 | Initial error catalogue creation |
 | 1.0.1 | — | Fixed duplicate discriminants: `TokenTransferFailed` moved 21 → 28, `InvalidTokenAddress` moved 24 → 29 (issue #1639). Documented codes 26, 27, 28, 29. |
+| 1.0.2 | — | Renumbered `CrowdfundingTokenNotSet` 36 → 39 to resolve a duplicate discriminant with `LockedFundsOverflow`. Documented codes 37 (`Insolvency`), 38 (`NoSurplusToWithdraw`), 39 (`CrowdfundingTokenNotSet`), 40 (`NoSponsorProposal`), 41 (`SponsorProposalExpired`). |
 

@@ -207,6 +207,40 @@ describe('PoolsController (withdraw auth)', () => {
     expect(poolsService.buildWithdrawTx).toHaveBeenCalled();
   });
 
+  it('authorizes the indexed sponsor after transfer', async () => {
+    poolsService.findByContractId.mockResolvedValue({
+      contractPoolId: '1',
+      creatorWallet: 'GNEWSPONSOR',
+    });
+    poolsService.buildWithdrawTx.mockResolvedValue({
+      unsignedXdr: 'xdr',
+      poolId: '1',
+    });
+    const token = signToken('GNEWSPONSOR');
+
+    await request(app.getHttpServer())
+      .post('/pools/1/withdraw')
+      .set('Authorization', `Bearer ${token}`)
+      .expect(201);
+
+    expect(poolsService.buildWithdrawTx).toHaveBeenCalled();
+  });
+
+  it('forbids the previous sponsor after transfer', async () => {
+    poolsService.findByContractId.mockResolvedValue({
+      contractPoolId: '1',
+      creatorWallet: 'GNEWSPONSOR',
+    });
+    const token = signToken('GOLDSPONSOR');
+
+    await request(app.getHttpServer())
+      .post('/pools/1/withdraw')
+      .set('Authorization', `Bearer ${token}`)
+      .expect(403);
+
+    expect(poolsService.buildWithdrawTx).not.toHaveBeenCalled();
+  });
+
   it('forbids withdrawal when the JWT wallet is not the pool creator', async () => {
     poolsService.findByContractId.mockResolvedValue({
       contractPoolId: '1',

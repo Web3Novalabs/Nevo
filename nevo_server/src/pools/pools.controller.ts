@@ -38,6 +38,7 @@ import {
   WithdrawTransactionDto,
 } from './dto/pool-response.dto.js';
 import { UpdatePoolDto } from './dto/update-pool.dto.js';
+import { Pool } from './pool.entity.js';
 
 interface JwtPayload {
   sub: string;
@@ -51,6 +52,18 @@ export class PoolsController {
     private readonly poolsService: PoolsService,
     private readonly contractService: ContractService,
   ) {}
+
+  /**
+   * Throws unless the authenticated wallet is the pool's creator/sponsor.
+   *
+   * Ownership is checked against the indexed `creator_wallet`, which the
+   * indexer repoints when a two-step sponsorship transfer is accepted on-chain.
+   */
+  private assertCreator(pool: Pool, publicKey: string, message: string): void {
+    if (pool.creatorWallet !== publicKey) {
+      throw new ForbiddenException(message);
+    }
+  }
 
   @ApiOperation({
     summary: 'Get a single pool',
@@ -143,9 +156,11 @@ export class PoolsController {
   ) {
     const pool = await this.poolsService.findByContractId(id);
     if (!pool) throw new NotFoundException('Pool not found');
-    if (pool.creatorWallet !== req.user.publicKey) {
-      throw new ForbiddenException('Only the pool creator may withdraw');
-    }
+    this.assertCreator(
+      pool,
+      req.user.publicKey,
+      'Only the pool creator may withdraw',
+    );
     return await this.poolsService.buildWithdrawTx(pool);
   }
 
@@ -173,9 +188,11 @@ export class PoolsController {
   ) {
     const pool = await this.poolsService.findByContractId(id);
     if (!pool) throw new NotFoundException('Pool not found');
-    if (pool.creatorWallet !== req.user.publicKey) {
-      throw new ForbiddenException('Only the pool creator may close this pool');
-    }
+    this.assertCreator(
+      pool,
+      req.user.publicKey,
+      'Only the pool creator may close this pool',
+    );
     return await this.poolsService.buildClosePoolTx(pool);
   }
 

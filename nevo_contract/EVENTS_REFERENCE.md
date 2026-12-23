@@ -15,6 +15,9 @@ This document provides a quick reference for all events emitted by the Nevo smar
 | Contribution | `contrib` | Emitted for token-based private donations |
 | Pool Closed | `pool_cls` | Emitted when a pool is closed |
 | Application Submitted | `app_sub` | Emitted when a student applies to a pool |
+| Sponsorship Proposed | `sp_prop` | Emitted when the current sponsor proposes a new sponsor |
+| Sponsorship Accepted | `sp_accpt` | Emitted when the proposed sponsor accepts and ownership transfers |
+| Sponsorship Cancelled | `sp_cncl` | Emitted when the current sponsor cancels a pending proposal |
 
 ---
 
@@ -182,6 +185,98 @@ for event in env.events().all() {
 
 ---
 
+### 6. SPONSOR_PROPOSED
+
+**Emitted by**: `propose_sponsor()`
+
+**Topics**:
+- `[0]`: Event symbol (`sp_prop`)
+- `[1]`: Pool ID (u32)
+
+**Data**:
+```rust
+(
+    current_sponsor: Address,  // Sponsor making the proposal
+    new_sponsor: Address,      // Proposed new sponsor
+    expires_ledger: u32        // Ledger sequence after which the proposal expires
+)
+```
+
+**Example Usage**:
+```rust
+// Watch for pending sponsorship proposals
+for event in env.events().all() {
+    if event.topics[0] == symbol_short!("sp_prop") {
+        let pool_id = event.topics[1];
+        let (current_sponsor, new_sponsor, expires_ledger) = event.data;
+        // Notify the proposed sponsor...
+    }
+}
+```
+
+---
+
+### 7. SPONSOR_ACCEPTED
+
+**Emitted by**: `accept_sponsor()`
+
+**Topics**:
+- `[0]`: Event symbol (`sp_accpt`)
+- `[1]`: Pool ID (u32)
+
+**Data**:
+```rust
+(
+    old_sponsor: Address,  // Sponsor before the transfer
+    new_sponsor: Address   // Sponsor after the transfer
+)
+```
+
+**Note**: Indexers should update the pool's creator/sponsor wallet to `new_sponsor` on this event.
+
+**Example Usage**:
+```rust
+// Track sponsorship transfers
+for event in env.events().all() {
+    if event.topics[0] == symbol_short!("sp_accpt") {
+        let pool_id = event.topics[1];
+        let (old_sponsor, new_sponsor) = event.data;
+        // Update pool ownership...
+    }
+}
+```
+
+---
+
+### 8. SPONSOR_CANCELLED
+
+**Emitted by**: `cancel_sponsor_proposal()`
+
+**Topics**:
+- `[0]`: Event symbol (`sp_cncl`)
+- `[1]`: Pool ID (u32)
+
+**Data**:
+```rust
+(
+    current_sponsor: Address,  // Sponsor who cancelled the proposal
+    new_sponsor: Address       // Sponsor that was previously proposed
+)
+```
+
+**Example Usage**:
+```rust
+// Track cancelled sponsorship proposals
+for event in env.events().all() {
+    if event.topics[0] == symbol_short!("sp_cncl") {
+        let pool_id = event.topics[1];
+        // Clear any pending proposal for this pool...
+    }
+}
+```
+
+---
+
 ## Event Filtering Examples
 
 ### Filter by Event Type
@@ -238,7 +333,8 @@ Events are emitted in the order operations occur:
 1. **Pool Creation** → `POOL_CREATED`
 2. **Donations** → `DONATION_MADE` or `CONTRIBUTION`
 3. **Applications** → `APPLICATION_SUBMITTED`
-4. **Pool Closure** → `POOL_CLOSED`
+4. **Sponsorship** → `SPONSOR_PROPOSED`, `SPONSOR_ACCEPTED`, or `SPONSOR_CANCELLED`
+5. **Pool Closure** → `POOL_CLOSED`
 
 Multiple events of the same type maintain chronological order.
 
@@ -318,6 +414,7 @@ fn test_event_emission() {
 | Version | Date | Changes |
 |---------|------|---------|
 | 1.0.0 | May 29, 2026 | Initial event system implementation |
+| 1.0.1 | — | Documented sponsorship transfer events: `sp_prop`, `sp_accpt`, `sp_cncl`. |
 
 ---
 
