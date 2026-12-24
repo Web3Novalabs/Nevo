@@ -214,6 +214,6 @@ When URL and image hash fields are added to the contract:
 
 ## Related Documentation
 
-- [Contract Source](./contracts/hello-world/src/lib.rs)
-- [Test Suite](./contracts/hello-world/src/test.rs)
+- [Contract Source](./contracts/nevo/src/lib.rs)
+- [Test Suite](./contracts/nevo/src/test.rs)
 - [Project README](./README.md)
