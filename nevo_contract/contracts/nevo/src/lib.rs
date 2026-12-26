@@ -135,7 +135,7 @@ const MAX_IMAGE_HASH_LENGTH: usize = 64;
 // ─── Event Topics ────────────────────────────────────────────────────────
 
 const POOL_CREATED: Symbol = symbol_short!("pool_crtd");
-const DONATION_MADE: Symbol = symbol_short!("donation");
+// Issue #1669: every donation path publishes the same `contrib` event.
 const CONTRIBUTION: Symbol = symbol_short!("contrib");
 const POOL_CLOSED: Symbol = symbol_short!("pool_cls");
 const APPLICATION_SUBMITTED: Symbol = symbol_short!("app_sub");
@@ -1451,6 +1451,14 @@ impl Contract {
     /// fees have accrued yet.
     pub fn get_unclaimed_fees(env: Env, token: Address) -> i128 {
         let unclaimed_fees_key = unclaimed_fees_key(&env, &token);
+        env.storage()
+            .persistent()
+            .get::<_, i128>(&unclaimed_fees_key)
+            .unwrap_or(0)
+    }
+
+    pub fn get_unclaimed_fees(env: Env) -> i128 {
+        let unclaimed_fees_key = Symbol::new(&env, UNCLAIMED_FEES);
         get_instance_or_legacy::<_, i128>(&env, &unclaimed_fees_key).unwrap_or(0)
     }
 
@@ -1535,10 +1543,10 @@ impl Contract {
         };
         put_persistent(&env, &pool_id, &updated_pool);
 
-        // Emit donation event
+        // Emit the unified donation event (no token is transferred here).
         env.events().publish(
-            (DONATION_MADE, pool_id),
-            (donor.clone(), amount, new_collected),
+            (CONTRIBUTION, pool_id),
+            (donor.clone(), amount, new_collected, Option::<Address>::None),
         );
         // Track unique donors (current and lifetime)
         donors::record_donor(&env, pool_id, &donor);
@@ -3180,10 +3188,10 @@ impl Contract {
         };
         put_persistent(&env, &pool_id, &updated_pool);
 
-        // Emit contribution event with privacy flag (true = private donation)
+        // Emit the unified donation event, including the token used.
         env.events().publish(
             (CONTRIBUTION, pool_id),
-            (donor.clone(), amount, new_collected, true), // true = private contribution
+            (donor.clone(), amount, new_collected, Some(token_address.clone())),
         );
         // Track unique donors (current and lifetime)
         donors::record_donor(&env, pool_id, &donor);

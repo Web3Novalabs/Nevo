@@ -1,10 +1,10 @@
-//! Tests for private vs public pool contributions — issue #1268
+//! Tests for pool contribution events — issues #1268 and #1669.
 //!
 //! Covers:
-//!   1. Public contribution (is_private=false) emits event with correct privacy flag.
-//!   2. Private contribution (is_private=true) emits event with privacy flag set.
-//!   3. Verify event emission contains all required fields including privacy status.
-//!   4. Multiple contributions preserve independent privacy flags.
+//!   1. Public pool participation emits `app_sub` with privacy flag false.
+//!   2. Token donations emit the unified `contrib` event with the token address.
+//!   3. Every contribution event exposes the documented payload fields.
+//!   4. Multiple contributions carry the correct token address.
 
 #![cfg(test)]
 
@@ -73,9 +73,8 @@ fn test_public_contribution_emits_event_with_privacy_flag_false() {
     );
 }
 
-/// (2) Private contribution (is_private = true) emits event with privacy flag set.
-/// In the Nevo architecture, token-backed donations via `donate_with_token`
-/// publish a `CONTRIBUTION` event with `privacy_flag = true` to preserve contributor anonymity.
+/// (2) Token-backed donations via `donate_with_token` publish the unified
+/// `CONTRIBUTION` event with the token address in the payload (issue #1669).
 #[test]
 fn test_private_contribution_emits_event_with_privacy_flag_true() {
     let env = Env::default();
@@ -107,22 +106,24 @@ fn test_private_contribution_emits_event_with_privacy_flag_true() {
 
     let event = crate::test_support::last_event(&env, &contract_id);
     // Verify topic: topic[0] is CONTRIBUTION ("contrib"), topic[1] is pool_id
+    // (the same topic and payload shape used by `donate`).
     assert_eq!(event.1.len(), 2, "Event must have exactly 2 topics");
     let topic_sym: Symbol = event.1.get(0).unwrap().try_into_val(&env).unwrap();
     let topic_id: u32 = event.1.get(1).unwrap().try_into_val(&env).unwrap();
     assert_eq!(topic_sym, symbol_short!("contrib"));
     assert_eq!(topic_id, pool_id);
 
-    // Verify data: (donor, amount, new_collected, privacy_flag)
-    let (emitted_donor, emitted_amount, new_collected, is_private): (Address, i128, i128, bool) =
-        event.2.try_into_val(&env).unwrap();
+    // Verify data: (donor, amount, new_collected, token_address)
+    let (emitted_donor, emitted_amount, new_collected, emitted_token): (
+        Address,
+        i128,
+        i128,
+        Option<Address>,
+    ) = event.2.try_into_val(&env).unwrap();
     assert_eq!(emitted_donor, donor);
     assert_eq!(emitted_amount, amount);
     assert_eq!(new_collected, amount as i128);
-    assert!(
-        is_private,
-        "Private contribution event must have privacy_flag = true"
-    );
+    assert_eq!(emitted_token, Some(token));
 }
 
 /// (3) Verify event emission contains all required fields including privacy status.
@@ -191,15 +192,12 @@ fn test_contribution_events_contain_all_required_fields_and_privacy_status() {
     assert_eq!(contrib_topic_sym, symbol_short!("contrib"));
     assert_eq!(contrib_topic_id, pool_id);
 
-    let (c_donor, c_amount, c_collected, c_privacy): (Address, i128, i128, bool) =
+    let (c_donor, c_amount, c_collected, c_token): (Address, i128, i128, Option<Address>) =
         contrib_event.2.try_into_val(&env).unwrap();
     assert_eq!(c_donor, donor, "Donor address must match");
     assert_eq!(c_amount, amount, "Contribution amount must match");
     assert_eq!(c_collected, amount as i128, "New collected total must match");
-    assert_eq!(
-        c_privacy, true,
-        "Private contribution privacy flag must be true"
-    );
+    assert_eq!(c_token, Some(token));
 }
 
 /// Multiple contributions across public and private channels preserve correct privacy flags.
@@ -238,8 +236,9 @@ fn test_multiple_contributions_preserve_independent_privacy_flags() {
     // Private contribution 1
     client.donate_with_token(&pool_id, &donor_1, &token_1, &100_000_000);
     let last = crate::test_support::last_event(&env, &contract_id);
-    let (_, _, _, priv_2): (Address, i128, i128, bool) = last.2.try_into_val(&env).unwrap();
-    assert!(priv_2, "First private contribution flag must be true");
+    let (_, _, _, token_2): (Address, i128, i128, Option<Address>) =
+        last.2.try_into_val(&env).unwrap();
+    assert_eq!(token_2, Some(token_1.clone()));
 
     // Public contribution 2
     client.apply_to_pool(&pool_id, &student_2, &String::from_str(&env, "App 2"));
@@ -250,6 +249,7 @@ fn test_multiple_contributions_preserve_independent_privacy_flags() {
     // Private contribution 2
     client.donate_with_token(&pool_id, &donor_2, &token_1, &200_000_000);
     let last = crate::test_support::last_event(&env, &contract_id);
-    let (_, _, _, priv_4): (Address, i128, i128, bool) = last.2.try_into_val(&env).unwrap();
-    assert!(priv_4, "Second private contribution flag must be true");
+    let (_, _, _, token_4): (Address, i128, i128, Option<Address>) =
+        last.2.try_into_val(&env).unwrap();
+    assert_eq!(token_4, Some(token_1));
 }

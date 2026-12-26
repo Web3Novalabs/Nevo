@@ -142,7 +142,7 @@ fn test_donate_with_token_transfer_event_precedes_contribution_event() {
         &env,
         &s.contract_id,
         soroban_sdk::vec![&env, CONTRIBUTION.into_val(&env), s.pool_id.into_val(&env)],
-        (donor.clone(), 300i128, 300i128, true).into_val(&env),
+        (donor.clone(), 300i128, 300i128, Some(s.token.clone())).into_val(&env),
     );
 
     let all = env.events().all();
@@ -187,8 +187,8 @@ fn test_apply_approve_donate_disburse_close_flow_emits_events_in_order() {
     assert_single_event(
         &env,
         &s.contract_id,
-        soroban_sdk::vec![&env, DONATION_MADE.into_val(&env), s.pool_id.into_val(&env)],
-        (donor.clone(), 400i128, 400i128).into_val(&env),
+        soroban_sdk::vec![&env, CONTRIBUTION.into_val(&env), s.pool_id.into_val(&env)],
+        (donor.clone(), 400i128, 400i128, Option::<Address>::None).into_val(&env),
     );
 
     s.client.set_pool_state(&s.pool_id, &PoolState::Disbursed);
@@ -279,8 +279,8 @@ fn test_donation_payload_reports_final_collected_total() {
     assert_single_event(
         &env,
         &s.contract_id,
-        soroban_sdk::vec![&env, DONATION_MADE.into_val(&env), s.pool_id.into_val(&env)],
-        (donor.clone(), 200i128, total).into_val(&env),
+        soroban_sdk::vec![&env, CONTRIBUTION.into_val(&env), s.pool_id.into_val(&env)],
+        (donor.clone(), 200i128, total, Option::<Address>::None).into_val(&env),
     );
 }
 
@@ -305,8 +305,8 @@ fn test_goal_reaching_donation_payload_matches_completed_pool() {
         ),
         (
             s.contract_id.clone(),
-            soroban_sdk::vec![&env, DONATION_MADE.into_val(&env), s.pool_id.into_val(&env)],
-            (donor.clone(), GOAL, GOAL).into_val(&env),
+            soroban_sdk::vec![&env, CONTRIBUTION.into_val(&env), s.pool_id.into_val(&env)],
+            (donor.clone(), GOAL, GOAL, Option::<Address>::None).into_val(&env),
         ),
     ];
     assert_eq!(env.events().all().filter_by_contract(&s.contract_id), expected);
