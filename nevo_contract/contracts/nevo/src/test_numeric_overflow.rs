@@ -60,7 +60,8 @@ fn new_school_pool(
 // (1) Maximum i128 amounts handled
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// i128::MAX is accepted as a creation fee and stored without truncation.
+/// The maximum creation fee is accepted and stored without truncation;
+/// i128::MAX is above it and rejected (issue #1899).
 #[test]
 fn test_max_i128_creation_fee_stored_exactly() {
     let env = Env::default();
@@ -70,9 +71,10 @@ fn test_max_i128_creation_fee_stored_exactly() {
 
     let admin = Address::generate(&env);
     client.set_admin(&admin);
-    client.set_creation_fee(&admin, &i128::MAX);
+    assert!(client.try_set_creation_fee(&admin, &i128::MAX).is_err());
+    client.set_creation_fee(&admin, &MAX_CREATION_FEE);
 
-    assert_eq!(client.get_creation_fee(), i128::MAX);
+    assert_eq!(client.get_creation_fee(), MAX_CREATION_FEE);
 }
 
 /// Emergency withdrawal request handles i128::MAX without truncation.

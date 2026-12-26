@@ -148,7 +148,8 @@ The contract uses a hierarchical key system to organize persistent storage:
 | `ap_*` | Application tracking by student | `("ap_", pool_id, student)` |
 | `claimed_amount` | Claimed funds tracking | `("claimed_amount", pool_id, student)` |
 | `milestones` | Student milestones | `("milestones", pool_id, student)` |
-| `pool_deadline` | Refund deadline (ledger sequence) | `("pool_deadline", pool_id)` |
+| `pool_deadline_ts` | Refund deadline (timestamp, seconds) | `("pool_deadline_ts", pool_id)` |
+| `pool_deadline` | Legacy refund deadline (ledger sequence, pre-#1901) | `("pool_deadline", pool_id)` |
 | `school_reg` | Registered school mapping | `("school_reg", school_address)` |
 | `admin` | Platform admin address | "admin" |
 | `unclaimed_fees` | Accumulated protocol fees, per token | `("unclaimed_fees", token)` |
@@ -195,6 +196,7 @@ have their own TTL.
 | `schema_version` | instance | Storage schema version | first `set_admin`, `migrate` |
 | `pool_count` | instance | Pool ID counter | `create_pool` |
 | `creation_fee` | instance | Fee charged on pool creation | `set_creation_fee` |
+| `treasury` | instance | Recipient of claimed protocol fees (defaults to the admin) | `set_treasury` |
 | `crowdfunding_token` | instance | Global donation token | `set_crowdfunding_token` |
 | `unclaimed_fees` | instance | Accumulated protocol fees | `claim_funds`, `create_pool_with_fee`, `claim_protocol_fees` |
 | `pool_id` (a bare `u32`) | persistent | The `Pool` record | pool lifecycle calls, `donate*`, `refund_donation`, `claim_funds` |
@@ -203,7 +205,8 @@ have their own TTL.
 | `("pool_signers", pool_id)` | persistent | Multisig threshold and signers | `save_pool` |
 | `("pool_school", pool_id)` | persistent | School linked to the pool | `create_pool_for_school` |
 | `("pool_token", pool_id)` | persistent | Per-pool token override | `set_pool_token` |
-| `("pool_deadline", pool_id)` | persistent | Refund deadline (ledger sequence) | `set_pool_deadline` |
+| `("pool_deadline_ts", pool_id)` | persistent | Refund deadline (timestamp, seconds) | `set_pool_deadline` |
+| `("pool_deadline", pool_id)` | persistent | Legacy refund deadline (ledger sequence, pre-#1901); removed by `set_pool_deadline` | — |
 | `("pool_claimed", pool_id)` | persistent | Total claimed from the pool | `claim_funds` |
 | `("emergency_withdraw", pool_id)` | persistent | Pending emergency withdrawal | `request_emergency_withdraw` |
 | `("school_reg", school)` | persistent | Registered school metadata hash | `register_school` |
@@ -335,7 +338,7 @@ Creates a new donation pool.
 - **Authorization**: Requires `creator` to sign (`creator.require_auth()`).
 - **Fee**: Always charges the configured creation fee (if > 0) in the configured crowdfunding token (`set_crowdfunding_token`).
 - **Returns**: Pool ID
-- **Constraints**: Description must be ≤ 500 characters; `application_deadline` is a ledger sequence
+- **Constraints**: Description must be ≤ 500 characters; `application_deadline` is a ledger timestamp (seconds)
 - **Events**: Emits `FEE_PAID` (if fee > 0) and `POOL_CREATED` event with creator, goal, title, and description
 
 #### `create_pool_for_school(env, creator, title, description, goal, school, application_deadline) -> u32`
@@ -347,7 +350,7 @@ Creates a pool linked to a registered school and charges the configured creation
 #### `set_pool_deadline(env, pool_id, deadline)`
 Sets the explicit refund deadline for a pool.
 - **Authorization**: Requires pool sponsor to sign
-- **Constraints**: `deadline >= application_deadline` (ledger sequences); contradictory deadlines are rejected
+- **Constraints**: `deadline` is a timestamp (seconds) in the future and at most `MAX_POOL_DEADLINE_SECS` ahead; `deadline >= application_deadline`; contradictory deadlines are rejected
 - **Events**: Emits `ddln_set` event
 
 #### `create_pool_with_fee(env, creator, title, description, goal, application_deadline, fee_token) -> u32` *(deprecated alias)*
@@ -393,8 +396,19 @@ Returns the current `PoolState` of a pool (`Active`, `Paused`, `Completed`,
 ##### `get_unclaimed_fees(env, token) -> i128`
 Returns the protocol fees accrued in `token` that have not yet been claimed.
 Fees are tracked per token, and `claim_protocol_fees(admin, token)` pays out
-only that token's balance.
+only that token's balance, to the treasury (see `get_treasury`).
 - **Returns**: The unclaimed fee balance as `i128` (0 when none accrued)
+
+##### `set_treasury(env, admin, treasury)`
+Sets the address that receives claimed protocol fees, so revenue can go to an
+address (e.g. a multisig) other than the admin.
+- **Authorization**: Admin only
+- **Errors**: `AdminNotSet`, `UnauthorizedAdmin`
+- **Events**: Emits `trsry_set` with the treasury address
+
+##### `get_treasury(env) -> Address`
+Returns the protocol fee treasury, or the admin when no treasury has been set.
+- **Errors**: `AdminNotSet` if neither a treasury nor an admin is set
 
 ##### `get_emergency_withdrawal(env, pool_id) -> EmergencyWithdrawalRequest`
 Returns the pending emergency withdrawal request for a pool.
@@ -803,28 +817,33 @@ Key configuration values defined in the contract:
 | `MAX_IMAGE_HASH_LENGTH` | 64 | Max characters for image hash |
 | `GRACE_PERIOD_SECS` | 86400 | 24-hour grace period before an emergency withdrawal can execute |
 | `GRACE_PERIOD_SECS` | 86400 | 24-hour grace period (legacy, seconds) |
-| `REFUND_GRACE_PERIOD_LEDGERS` | 17280 | ~24 hours in ledger blocks; grace period applied to the refund window |
+| `REFUND_GRACE_PERIOD_SECS` | 86400 | 24-hour grace period applied to the refund window |
+| `REFUND_GRACE_PERIOD_LEDGERS` | 17280 | Grace period for legacy (pre-#1901) ledger-sequence refund deadlines |
 
 ---
 
 ## Design Note: Unified Deadline Model
 
-All pool deadlines use a **single time base: the ledger sequence**. The
-`application_deadline` set at pool creation is a ledger sequence that gates
-donations and applications, and the refund deadline (`pool_deadline`) is also a
-ledger sequence.
+All pool deadlines use a **single time base: the ledger timestamp** (seconds,
+issue #1901). The `application_deadline` set at pool creation is a timestamp
+that gates donations and applications, and the refund deadline
+(`pool_deadline_ts`) is also a timestamp, so the refund window opens at the
+right moment however fast ledgers close. Refund deadlines set before #1901 were
+ledger sequences; they are still honoured in ledger terms until the sponsor
+sets a new deadline, which replaces them.
 
 - **No contradictory deadlines**: `set_pool_deadline` rejects any value with
   `pool_deadline < application_deadline`.
 - **Every pool has a reachable refund window**: when no explicit refund
   deadline is set, the refund window opens at
-  `application_deadline + REFUND_GRACE_PERIOD_LEDGERS`. A pool is therefore
+  `application_deadline + REFUND_GRACE_PERIOD_SECS`. A pool is therefore
   always refundable after its funding deadline plus the grace period, and the
   `deadline == 0` → `PoolNotExpired` dead end no longer exists.
 - **Getters and events** report the effective refund deadline (explicit value
   if set, otherwise the derived one).
 | `GRACE_PERIOD_SECS` | 86400 | 24-hour grace period for refunds |
-| `REFUND_GRACE_PERIOD_LEDGERS` | 17280 | ~24 hours in ledger blocks |
+| `REFUND_GRACE_PERIOD_SECS` | 86400 | 24-hour refund grace period |
+| `REFUND_GRACE_PERIOD_LEDGERS` | 17280 | Grace period for legacy ledger-sequence refund deadlines |
 | `PERSISTENT_TTL_THRESHOLD` | 100 | Min remaining TTL before extending persistent entries |
 | `PERSISTENT_TTL_EXTEND` | 518400 | Target TTL for persistent entries (~30 days) |
 | `INSTANCE_TTL_THRESHOLD` | 100 | Min remaining TTL before extending the instance |
@@ -861,9 +880,9 @@ Potential improvements tracked in GitHub issues:
 
 ### Deadline Validation
 
-- All deadlines use the ledger sequence as the single time base
+- All deadlines use the ledger timestamp as the single time base (legacy ledger-sequence refund deadlines are honoured until replaced)
 - `pool_deadline >= application_deadline` is enforced; contradictory deadlines are rejected
-- Pools without an explicit refund deadline become refundable at `application_deadline + REFUND_GRACE_PERIOD_LEDGERS`
+- Pools without an explicit refund deadline become refundable at `application_deadline + REFUND_GRACE_PERIOD_SECS`
 - Grace periods prevent manipulation of refund eligibility
 - Emergency withdrawals pause the pool while pending, can be cancelled by the admin, pay out only to the current admin, and are capped at the pool's own `collected` balance; executing one moves the pool to `Cancelled` (no further donations or claims)
 - After an emergency withdrawal, donors may still use `refund_donation()` under the usual deadline rules, but only while their full contribution fits in what is left in the pool; if the pool was emptied, refunds fail with `InsufficientPoolFunds` and must be settled off-chain by the admin who received the funds
