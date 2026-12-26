@@ -24,7 +24,28 @@ type MockQueryBuilder = {
   skip: jest.Mock;
   take: jest.Mock;
   getManyAndCount: jest.Mock;
+  update: jest.Mock;
+  set: jest.Mock;
+  where: jest.Mock;
+  setParameter: jest.Mock;
+  returning: jest.Mock;
+  execute: jest.Mock;
 };
+
+const toRow = (p: Pool, raised: string) => ({
+  id: p.id,
+  contract_pool_id: p.contractPoolId,
+  title: p.title,
+  description: p.description,
+  category: p.category,
+  creator_wallet: p.creatorWallet,
+  status: p.status,
+  goal: p.goal,
+  raised,
+  image_url: p.imageUrl,
+  created_at: p.createdAt,
+  updated_at: p.updatedAt,
+});
 
 // ---------------------------------------------------------------------------
 // Core builder — extended to support createQueryBuilder for findAll
@@ -36,6 +57,11 @@ async function buildService(
 ) {
   let lastSaved: Pool | undefined;
 
+  // Simulated `raised` column: the DB applies `raised = raised + :amount`
+  // as one step, however many UPDATEs are in flight.
+  let dbRaised = BigInt(existing?.raised || '0');
+  const updateParams: Record<string, string> = {};
+
   const qb: MockQueryBuilder = {
     andWhere: jest.fn().mockReturnThis(),
     addOrderBy: jest.fn().mockReturnThis(),
@@ -44,6 +70,33 @@ async function buildService(
     getManyAndCount: jest
       .fn()
       .mockResolvedValue(existing ? [[existing], 1] : [[], 0]),
+    update: jest.fn().mockReturnThis(),
+    set: jest.fn().mockReturnThis(),
+    where: jest.fn().mockImplementation(function (
+      this: MockQueryBuilder,
+      _sql: string,
+      params: Record<string, string>,
+    ) {
+      Object.assign(updateParams, params);
+      return this;
+    }),
+    setParameter: jest.fn().mockImplementation(function (
+      this: MockQueryBuilder,
+      key: string,
+      value: string,
+    ) {
+      updateParams[key] = value;
+      return this;
+    }),
+    returning: jest.fn().mockReturnThis(),
+    execute: jest.fn().mockImplementation(async () => {
+      const { id, amount } = updateParams;
+      // Yield so concurrent callers interleave before the row is touched.
+      await Promise.resolve();
+      if (!existing || id !== existing.contractPoolId) return { raw: [] };
+      dbRaised += BigInt(amount);
+      return { raw: [toRow(existing, dbRaised.toString())] };
+    }),
     ...queryBuilderOverrides,
   };
 
@@ -68,6 +121,7 @@ async function buildService(
   };
 
   const mockConfigService = {
+    get: jest.fn().mockReturnValue(undefined),
     getOrThrow: jest.fn().mockImplementation((key: string) => {
       if (key === 'TOKEN_ADDRESS') return 'CTOKENADDRESS';
       throw new Error(`Configuration key "${key}" does not exist`);
@@ -91,6 +145,7 @@ async function buildService(
     repo,
     qb,
     savedArg: () => lastSaved as Pool,
+    dbRaised: () => dbRaised.toString(),
   };
 }
 
@@ -136,6 +191,42 @@ describe('PoolsService', () => {
     expect(savedArg()).toMatchObject(chainData);
   });
 
+  it('stores the on-chain title and description on insert', async () => {
+    const { service, savedArg } = await buildService(null);
+
+    await service.upsertFromChain({
+      ...chainData,
+      title: 'On-chain title',
+      description: 'On-chain description',
+    });
+
+    expect(savedArg()).toMatchObject({
+      title: 'On-chain title',
+      description: 'On-chain description',
+    });
+  });
+
+  it('inserts empty metadata when the event carries none', async () => {
+    const { service, savedArg } = await buildService(null);
+
+    await service.upsertFromChain(chainData);
+
+    expect(savedArg()).toMatchObject({ title: '', description: '' });
+  });
+
+  it('fits on-chain text to what the database accepts', async () => {
+    const { service, savedArg } = await buildService(null);
+
+    await service.upsertFromChain({
+      ...chainData,
+      title: 'a\0' + 'b'.repeat(300),
+      description: 'before\0after',
+    });
+
+    expect(savedArg().title).toBe('a' + 'b'.repeat(254));
+    expect(savedArg().description).toBe('beforeafter');
+  });
+
   it('updates chain fields without overwriting off-chain metadata', async () => {
     const existing = makePool({
       creatorWallet: 'GOLD',
@@ -146,7 +237,11 @@ describe('PoolsService', () => {
     });
     const { service, savedArg } = await buildService(existing);
 
-    await service.upsertFromChain(chainData);
+    await service.upsertFromChain({
+      ...chainData,
+      title: 'On-chain title',
+      description: 'On-chain description',
+    });
 
     const saved = savedArg();
     expect(saved.creatorWallet).toBe('GWALLET');
@@ -191,7 +286,7 @@ describe('PoolsService', () => {
       await service.findAll({ category: 'charity' });
 
       expect(qb.andWhere).toHaveBeenCalledWith(
-        'LOWER(pool.category) = LOWER(:category)',
+        'LOWER(TRIM(pool.category)) = LOWER(:category)',
         { category: 'charity' },
       );
     });
@@ -249,7 +344,7 @@ describe('PoolsService', () => {
 
       // Category filter applied
       expect(qb.andWhere).toHaveBeenCalledWith(
-        'LOWER(pool.category) = LOWER(:category)',
+        'LOWER(TRIM(pool.category)) = LOWER(:category)',
         { category: 'environment' },
       );
       // Pagination applied
@@ -922,43 +1017,49 @@ describe('PoolsService', () => {
   // ── incrementRaised ───────────────────────────────────────────────────────
 
   describe('incrementRaised', () => {
-    it('adds amount to an existing non-zero raised value', async () => {
+    it('issues a single atomic UPDATE ... RETURNING with bound parameters', async () => {
       const existing = makePool({ raised: '1000' });
-      const { service, savedArg } = await buildService(existing);
+      const { service, repo, qb } = await buildService(existing);
+
+      await service.incrementRaised('1', '500');
+
+      expect(qb.update).toHaveBeenCalledWith(Pool);
+      const [setArg] = qb.set.mock.calls[0];
+      expect(setArg.raised()).toBe('raised + :amount');
+      expect(qb.where).toHaveBeenCalledWith('contract_pool_id = :id', {
+        id: '1',
+      });
+      expect(qb.setParameter).toHaveBeenCalledWith('amount', '500');
+      expect(qb.returning).toHaveBeenCalledWith('*');
+      expect(qb.execute).toHaveBeenCalledTimes(1);
+      // No read-modify-write round trip.
+      expect(repo.findOne).not.toHaveBeenCalled();
+      expect(repo.save).not.toHaveBeenCalled();
+    });
+
+    it('returns the updated pool mapped from the RETURNING row', async () => {
+      const existing = makePool({ raised: '1000' });
+      const { service } = await buildService(existing);
 
       const result = await service.incrementRaised('1', '500');
 
-      expect(savedArg().raised).toBe('1500');
-      expect(result?.raised).toBe('1500');
-    });
-
-    it('adds amount when raised is "0"', async () => {
-      const existing = makePool({ raised: '0' });
-      const { service, savedArg } = await buildService(existing);
-
-      const result = await service.incrementRaised('1', '250');
-
-      expect(savedArg().raised).toBe('250');
-      expect(result?.raised).toBe('250');
-    });
-
-    it('handles pool with empty or missing raised string by defaulting to "0"', async () => {
-      const existing = makePool({ raised: '' });
-      const { service, savedArg } = await buildService(existing);
-
-      const result = await service.incrementRaised('1', '100');
-
-      expect(savedArg().raised).toBe('100');
-      expect(result?.raised).toBe('100');
+      expect(result).toMatchObject({
+        id: existing.id,
+        contractPoolId: '1',
+        creatorWallet: 'GWALLET',
+        goal: '10000',
+        raised: '1500',
+        status: PoolStatus.Active,
+      });
     });
 
     it('returns null when the pool is not found', async () => {
-      const { service, repo } = await buildService(null);
+      const { service, qb } = await buildService(null);
 
       const result = await service.incrementRaised('nonexistent', '100');
 
-      expect(repo.findOne).toHaveBeenCalledWith({
-        where: { contractPoolId: 'nonexistent' },
+      expect(qb.where).toHaveBeenCalledWith('contract_pool_id = :id', {
+        id: 'nonexistent',
       });
       expect(result).toBeNull();
     });
@@ -1012,24 +1113,31 @@ describe('PoolsService', () => {
     });
   });
 
-  describe('setRaised', () => {
-    it('sets the authoritative raised total for an existing pool', async () => {
-      const existing = makePool({ raised: '1000' });
-      const { service, savedArg } = await buildService(existing);
+  describe('getCategories', () => {
+    it('returns non-empty case-normalized categories sorted by count and caches the result', async () => {
+      const getRawMany = jest.fn().mockResolvedValue([
+        { category: 'healthcare', count: '3' },
+        { category: 'education', count: '1' },
+      ]);
+      const { service, repo } = await buildService(null, {
+        select: jest.fn().mockReturnThis(),
+        addSelect: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        groupBy: jest.fn().mockReturnThis(),
+        orderBy: jest.fn().mockReturnThis(),
+        getRawMany,
+      } as Partial<MockQueryBuilder>);
 
-      const result = await service.setRaised('1', '2500');
+      const first = await service.getCategories();
+      const second = await service.getCategories();
 
-      expect(savedArg().raised).toBe('2500');
-      expect(result?.raised).toBe('2500');
-    });
-
-    it('returns null when the pool is not found', async () => {
-      const { service, repo } = await buildService(null);
-
-      const result = await service.setRaised('missing', '2500');
-
-      expect(repo.save).not.toHaveBeenCalled();
-      expect(result).toBeNull();
+      expect(first).toEqual([
+        { category: 'healthcare', count: 3 },
+        { category: 'education', count: 1 },
+      ]);
+      expect(second).toEqual(first);
+      expect(repo.createQueryBuilder).toHaveBeenCalledTimes(1);
+      expect(getRawMany).toHaveBeenCalledTimes(1);
     });
   });
 });

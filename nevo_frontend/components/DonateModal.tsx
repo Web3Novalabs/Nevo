@@ -9,7 +9,6 @@ import {
   getDonationTokenAddress,
 } from '@/lib/contract-service';
 import { parseApiError } from '@/lib/errors';
-import { submitSignedXdr } from '@/lib/api-client';
 import { useXdrTransaction } from '@/hooks/useXdrTransaction';
 import type { Pool } from '@/src/store/poolsStore';
 import { CopyButton } from './CopyButton';
@@ -39,12 +38,7 @@ export function DonateModal({
   const { publicKey, balances } = useWalletStore();
   const { addDonation } = useDonationsStore();
   const { addNotification } = useNotificationsStore();
-  const { submit } = useXdrTransaction();
-  const signAndSubmit = useCallback(
-    (unsignedXdr: string) =>
-      submit(() => Promise.resolve(unsignedXdr), submitSignedXdr),
-    [submit]
-  );
+  const { signAndSubmit } = useXdrTransaction();
 
   const [asset, setAsset] = useState<Asset>('XLM');
   const [amount, setAmount] = useState('');
@@ -167,7 +161,7 @@ export function DonateModal({
       );
 
       // Sign and submit through the shared wallet abstraction
-      const hash = await signAndSubmit(unsignedXdr);
+      const hash = await signAndSubmit(unsignedXdr, publicKey);
 
       const donation = {
         id: `mock-${Date.now()}`,
@@ -185,7 +179,7 @@ export function DonateModal({
       setTxHash(hash);
       setStep('success');
       addNotification({
-        type: 'system',
+        type: 'donation',
         title: 'Donation successful',
         message: `You donated ${amount} ${asset} to ${pool.title}.`,
       });

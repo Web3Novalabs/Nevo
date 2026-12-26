@@ -1,10 +1,13 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { StrKey } from '@stellar/stellar-sdk';
 import { InjectRepository } from '@nestjs/typeorm';
 import { IsNull, MoreThan, Repository } from 'typeorm';
 import { Pool, PoolStatus } from './pool.entity.js';
 import type { UpdatePoolDto } from './dto/update-pool.dto.js';
 import type { CreatePoolDto } from './dto/create-pool.dto.js';
 import { PoolSortOrder, type FilterPoolsDto } from './dto/filter-pools.dto.js';
+import type { PoolCategoryCountDto } from './dto/pool-response.dto.js';
 import { ContractService } from '../contract/contract.service.js';
 import { StellarConfig } from '../contract/stellar.config.js';
 
@@ -12,26 +15,47 @@ export interface ChainPoolData {
   contractPoolId: string;
   creatorWallet: string;
   goal: string;
+  title?: string;
+  description?: string;
 }
+
+/** Length of the `pools.title` column. */
+const MAX_TITLE_LENGTH = 255;
+
+/**
+ * Makes an on-chain string safe to store. Contract strings may contain NUL
+ * bytes, which Postgres text rejects; a failed insert would stop the event
+ * sync from advancing past the event.
+ */
+const toStoredText = (text = ''): string => text.replaceAll('\0', '');
+
+export const DEFAULT_CATEGORIES_CACHE_TTL_MS = 30_000;
 
 @Injectable()
 export class PoolsService {
   private deadlineSyncCursor: string | undefined;
+  private categoriesCached: {
+    value: PoolCategoryCountDto[];
+    expiresAt: number;
+  } | null = null;
+  private categoriesInflight: Promise<PoolCategoryCountDto[]> | null = null;
 
   constructor(
     @InjectRepository(Pool)
     private readonly poolRepo: Repository<Pool>,
     private readonly contractService: ContractService,
     private readonly stellar: StellarConfig,
+    @Optional() private readonly config?: ConfigService,
   ) {}
 
   /**
    * Creates or updates the local record of a pool observed on-chain.
    *
    * An existing pool (matched on `contractPoolId`) has its creator and goal
-   * refreshed; off-chain metadata such as title, description and image is left
-   * untouched. A pool seen for the first time is inserted with empty metadata
-   * and zero raised, ready to be filled in later.
+   * refreshed; metadata such as title, description and image is left
+   * untouched, since the creator may have edited it off-chain. A pool seen for
+   * the first time is inserted with its on-chain title and description (the
+   * title cut to the column length) and zero raised.
    * @param data Pool fields read from the contract.
    * @returns The saved pool entity.
    */
@@ -51,8 +75,8 @@ export class PoolsService {
         contractPoolId: data.contractPoolId,
         creatorWallet: data.creatorWallet,
         goal: data.goal,
-        title: '',
-        description: '',
+        title: toStoredText(data.title).slice(0, MAX_TITLE_LENGTH),
+        description: toStoredText(data.description),
         category: '',
         status: PoolStatus.Active,
         raised: '0',
@@ -74,7 +98,7 @@ export class PoolsService {
     const queryBuilder = this.poolRepo.createQueryBuilder('pool');
 
     if (query.category) {
-      queryBuilder.andWhere('LOWER(pool.category) = LOWER(:category)', {
+      queryBuilder.andWhere('LOWER(TRIM(pool.category)) = LOWER(:category)', {
         category: query.category,
       });
     }
@@ -185,6 +209,22 @@ export class PoolsService {
     return this.poolRepo.save(pool);
   }
 
+  async setTokenFromChain(
+    contractPoolId: string,
+    tokenAddress: string,
+  ): Promise<void> {
+    if (!StrKey.isValidContract(tokenAddress)) {
+      throw new Error('Invalid indexed pool token address');
+    }
+    const result = await this.poolRepo.update(
+      { contractPoolId },
+      { tokenAddress },
+    );
+    if (!result.affected) {
+      throw new NotFoundException('Pool not found for token update');
+    }
+  }
+
   async findByContractId(contractPoolId: string): Promise<Pool | null> {
     return this.poolRepo.findOne({ where: { contractPoolId } });
   }
@@ -267,18 +307,47 @@ export class PoolsService {
     return this.poolRepo.save(pool);
   }
 
+  /**
+   * Sets the pool's raised total to an absolute value derived from the
+   * on-chain running total published in a contribution event.
+   * @param contractPoolId The pool's on-chain id.
+   * @param total The new absolute raised total (as a numeric string).
+   * @returns The updated pool, or `null` if the pool is unknown.
+   */
   async setRaised(contractPoolId: string, total: string): Promise<Pool | null> {
     const pool = await this.poolRepo.findOne({ where: { contractPoolId } });
     if (!pool) return null;
-
     pool.raised = total;
+    return this.poolRepo.save(pool);
+  }
+
+  /**
+   * Decrements the pool's raised total by the given refunded amount.
+   * Uses saturating subtraction so the total never goes below zero.
+   * @param contractPoolId The pool's on-chain id.
+   * @param amount The refunded amount (as a numeric string).
+   * @returns The updated pool, or `null` if the pool is unknown.
+   */
+  async decrementRaised(
+    contractPoolId: string,
+    amount: string,
+  ): Promise<Pool | null> {
+    const pool = await this.poolRepo.findOne({ where: { contractPoolId } });
+    if (!pool) return null;
+
+    const currentRaised = BigInt(pool.raised || '0');
+    const refundAmount = BigInt(amount);
+    const newRaised =
+      currentRaised > refundAmount ? currentRaised - refundAmount : 0n;
+    pool.raised = newRaised.toString();
+
     return this.poolRepo.save(pool);
   }
 
   async buildWithdrawTx(
     pool: Pool,
   ): Promise<{ unsignedXdr: string; poolId: string }> {
-    const { tokenAddress } = this.stellar;
+    const tokenAddress = pool.tokenAddress ?? this.stellar.tokenAddress;
     const unsignedXdr = await this.contractService.buildWithdrawTransaction(
       pool.creatorWallet,
       parseInt(pool.contractPoolId, 10),
@@ -294,6 +363,19 @@ export class PoolsService {
       poolIdNum,
     );
     return { unsignedXdr };
+  }
+
+  async buildRefundTx(
+    pool: Pool,
+    donor: string,
+  ): Promise<{ unsignedXdr: string; poolId: string }> {
+    const tokenAddress = pool.tokenAddress ?? this.stellar.tokenAddress;
+    const unsignedXdr = await this.contractService.buildRefundTransaction(
+      donor,
+      parseInt(pool.contractPoolId, 10),
+      tokenAddress,
+    );
+    return { unsignedXdr, poolId: pool.contractPoolId };
   }
 
   /**
@@ -312,15 +394,60 @@ export class PoolsService {
     donor: string,
     amount: string,
   ): Promise<{ unsignedXdr: string; poolId: string }> {
-    const tokenAddress =
-      (pool as Pool & { tokenAddress?: string | null }).tokenAddress ??
-      this.stellar.tokenAddress;
+    const tokenAddress = pool.tokenAddress ?? this.stellar.tokenAddress;
     const unsignedXdr = await this.contractService.buildDonateTransaction(
       donor,
       parseInt(pool.contractPoolId, 10),
-      tokenAddress,
       amount,
+      tokenAddress,
     );
     return { unsignedXdr, poolId: pool.contractPoolId };
+  }
+
+  async getCategories(): Promise<PoolCategoryCountDto[]> {
+    const ttl = this.categoriesTtlMs();
+    if (this.categoriesCached && this.categoriesCached.expiresAt > Date.now()) {
+      return this.categoriesCached.value;
+    }
+    this.categoriesInflight ??= this.computeCategories()
+      .then((value) => {
+        if (ttl > 0) {
+          this.categoriesCached = { value, expiresAt: Date.now() + ttl };
+        }
+        return value;
+      })
+      .finally(() => {
+        this.categoriesInflight = null;
+      });
+    return this.categoriesInflight;
+  }
+
+  private async computeCategories(): Promise<PoolCategoryCountDto[]> {
+    const rows = await this.poolRepo
+      .createQueryBuilder('pool')
+      .select('LOWER(TRIM(pool.category))', 'category')
+      .addSelect('COUNT(*)', 'count')
+      .where("TRIM(pool.category) <> ''")
+      .groupBy('LOWER(TRIM(pool.category))')
+      .orderBy('COUNT(*)', 'DESC')
+      .addOrderBy('LOWER(TRIM(pool.category))', 'ASC')
+      .getRawMany<{ category: string; count: string | number }>();
+
+    return rows.map((row) => ({
+      category: row.category,
+      count: Number(row.count),
+    }));
+  }
+
+  private categoriesTtlMs(): number {
+    const parsed = Number.parseInt(
+      this.config?.get<string>('CATEGORIES_CACHE_TTL_MS') ??
+        this.config?.get<string>('STATS_CACHE_TTL_MS') ??
+        '',
+      10,
+    );
+    return Number.isFinite(parsed) && parsed >= 0
+      ? parsed
+      : DEFAULT_CATEGORIES_CACHE_TTL_MS;
   }
 }

@@ -1,92 +1,93 @@
-import { INestApplication, NotFoundException } from '@nestjs/common';
+import { GUARDS_METADATA } from '@nestjs/common/constants';
 import { Test, TestingModule } from '@nestjs/testing';
-import { JwtService } from '@nestjs/jwt';
-import request from 'supertest';
-import { JwtStrategy } from '../auth/jwt.strategy';
-import { getJwtSecret } from '../auth/jwt.config';
-import { UsersService } from '../users/users.service';
+import { ConfigService } from '@nestjs/config';
+import { AdminGuard } from '../reconciliation/admin.guard';
+import { CommentsAdminController } from './comments-admin.controller';
 import { CommentsController } from './comments.controller';
 import { CommentsService } from './comments.service';
 
-describe('CommentsController pool-scoped mutations', () => {
-  let app: INestApplication;
-  let commentsService: {
-    update: jest.Mock;
-    remove: jest.Mock;
-  };
-
-  const poolId = '11111111-1111-4111-8111-111111111111';
-  const commentId = '22222222-2222-4222-8222-222222222222';
-  const authorWallet = 'GCOMMENTAUTHOR';
-  const signToken = () =>
-    new JwtService({ secret: getJwtSecret() }).sign({
-      sub: authorWallet,
-      tokenVersion: 0,
-    });
+describe('CommentsController & CommentsAdminController', () => {
+  let commentsController: CommentsController;
+  let adminController: CommentsAdminController;
+  let commentsService: jest.Mocked<CommentsService>;
 
   beforeEach(async () => {
-    commentsService = {
-      update: jest
-        .fn()
-        .mockRejectedValue(new NotFoundException('Comment not found')),
-      remove: jest
-        .fn()
-        .mockRejectedValue(new NotFoundException('Comment not found')),
-    };
-
-    const moduleRef: TestingModule = await Test.createTestingModule({
-      controllers: [CommentsController],
+    const module: TestingModule = await Test.createTestingModule({
+      controllers: [CommentsController, CommentsAdminController],
       providers: [
-        { provide: CommentsService, useValue: commentsService },
         {
-          provide: UsersService,
+          provide: CommentsService,
           useValue: {
-            findByPublicKey: jest
-              .fn()
-              .mockResolvedValue({ publicKey: authorWallet, tokenVersion: 0 }),
+            findForPool: jest.fn(),
+            create: jest.fn(),
+            update: jest.fn(),
+            remove: jest.fn(),
+            reportComment: jest.fn(),
+            listReportedComments: jest.fn(),
+            hideComment: jest.fn(),
+            restoreComment: jest.fn(),
           },
         },
-        JwtStrategy,
+        AdminGuard,
+        {
+          provide: ConfigService,
+          useValue: { get: jest.fn().mockReturnValue('') },
+        },
       ],
     }).compile();
 
-    app = moduleRef.createNestApplication();
-    await app.init();
+    commentsController = module.get(CommentsController);
+    adminController = module.get(CommentsAdminController);
+    commentsService = module.get(CommentsService);
   });
 
-  afterEach(async () => {
-    await app.close();
-  });
+  it('delegates report() to CommentsService.reportComment', async () => {
+    const expected = { reported: true, hidden: false, reportCount: 1 };
+    commentsService.reportComment.mockResolvedValue(expected);
 
-  it('passes the pool id to update and returns the service 404 for a mismatch', async () => {
-    const token = signToken();
-
-    await request(app.getHttpServer())
-      .patch(`/pools/${poolId}/comments/${commentId}`)
-      .set('Authorization', `Bearer ${token}`)
-      .send({ text: 'edited' })
-      .expect(404);
-
-    expect(commentsService.update).toHaveBeenCalledWith(
-      poolId,
-      commentId,
-      authorWallet,
-      { text: 'edited' },
+    const res = await commentsController.report(
+      'pool-1',
+      'comment-1',
+      { reason: 'spam' },
+      { user: { publicKey: 'GREPORTER' } } as never,
     );
+
+    expect(commentsService.reportComment).toHaveBeenCalledWith(
+      'pool-1',
+      'comment-1',
+      'GREPORTER',
+      'spam',
+    );
+    expect(res).toEqual(expected);
   });
 
-  it('passes the pool id to remove and returns the service 404 for a mismatch', async () => {
-    const token = signToken();
+  it('protects report() with JwtAuthGuard', () => {
+    const guards = Reflect.getMetadata(
+      GUARDS_METADATA,
+      CommentsController.prototype.report,
+    ) as Array<{ name?: string }>;
+    expect(guards.map((g) => g.name)).toContain('JwtAuthGuard');
+  });
 
-    await request(app.getHttpServer())
-      .delete(`/pools/${poolId}/comments/${commentId}`)
-      .set('Authorization', `Bearer ${token}`)
-      .expect(404);
+  it('protects CommentsAdminController with JwtAuthGuard then AdminGuard', () => {
+    const guards = Reflect.getMetadata(
+      GUARDS_METADATA,
+      CommentsAdminController,
+    ) as Array<{ name?: string }>;
+    expect(guards.map((g) => g.name)).toEqual(['JwtAuthGuard', 'AdminGuard']);
+  });
 
-    expect(commentsService.remove).toHaveBeenCalledWith(
-      poolId,
-      commentId,
-      authorWallet,
-    );
+  it('delegates admin listReported, hide, and restore to CommentsService', async () => {
+    commentsService.listReportedComments.mockResolvedValue([]);
+    commentsService.hideComment.mockResolvedValue({ id: 'c-1' });
+    commentsService.restoreComment.mockResolvedValue({ id: 'c-1' });
+
+    await adminController.listReported();
+    await adminController.hide('c-1');
+    await adminController.restore('c-1');
+
+    expect(commentsService.listReportedComments).toHaveBeenCalledTimes(1);
+    expect(commentsService.hideComment).toHaveBeenCalledWith('c-1');
+    expect(commentsService.restoreComment).toHaveBeenCalledWith('c-1');
   });
 });

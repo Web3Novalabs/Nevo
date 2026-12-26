@@ -10,7 +10,7 @@ describe('StatsService', () => {
 
   const seed = (
     totals: Array<{ asset: string; amount: string }>,
-    pools: Array<{ status: string; count: string }>,
+    pools: Array<{ status: string; count: string; funded?: string }>,
     donors: string,
   ) => {
     query.mockImplementation((sql: string) => {
@@ -42,6 +42,15 @@ describe('StatsService', () => {
       totalRaised: [],
       activePools: 0,
       completedPools: 0,
+      poolsByStatus: {
+        Active: 0,
+        Paused: 0,
+        Completed: 0,
+        Cancelled: 0,
+        Disbursed: 0,
+        Closed: 0,
+      },
+      fundedPools: 0,
       uniqueDonors: 0,
     });
   });
@@ -54,7 +63,11 @@ describe('StatsService', () => {
       ],
       [
         { status: 'Active', count: '3' },
-        { status: 'Completed', count: '2' },
+        { status: 'Paused', count: '1' },
+        { status: 'Completed', count: '2', funded: '2' },
+        { status: 'Cancelled', count: '1', funded: '1' },
+        { status: 'Disbursed', count: '3', funded: '3' },
+        { status: 'Closed', count: '4', funded: '2' },
       ],
       '7',
     );
@@ -68,6 +81,15 @@ describe('StatsService', () => {
       ],
       activePools: 3,
       completedPools: 2,
+      poolsByStatus: {
+        Active: 3,
+        Paused: 1,
+        Completed: 2,
+        Cancelled: 1,
+        Disbursed: 3,
+        Closed: 4,
+      },
+      fundedPools: 7,
       uniqueDonors: 7,
     });
     expect(typeof stats.totalRaised[0].amount).toBe('string');

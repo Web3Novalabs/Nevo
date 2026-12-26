@@ -10,7 +10,6 @@ import { useWalletStore } from '@/src/store/walletStore';
 import { parseApiError } from '@/lib/errors';
 import { signTransaction } from '@/lib/stellar';
 import { useNotificationsStore } from '@/src/store/notificationsStore';
-import { env } from '@/lib/env';
 
 import {
   POOL_LIMITS,
@@ -347,7 +346,7 @@ function CreatePoolPageContent() {
       await submitSignedXdr(signedXdr);
 
       useNotificationsStore.getState().addNotification({
-        type: 'system',
+        type: 'pool_update',
         title: 'Pool created',
         message: 'Your pool was created successfully.',
       });
@@ -529,8 +528,7 @@ function Step1({ form, errors, onChange, onNext }: Step1Props) {
             className={inputClass(!!errors.description)}
           />
           <p className="mt-1 text-right text-xs text-[var(--color-text-muted)]">
-            {utf8ByteLength(form.description)}/
-            {POOL_LIMITS.DESCRIPTION_MAX_BYTES}
+            {utf8ByteLength(form.description)}/{POOL_LIMITS.DESCRIPTION_MAX_BYTES}
           </p>
         </Field>
 

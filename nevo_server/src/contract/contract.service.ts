@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import {
   Keypair,
+  StrKey,
   Transaction,
   FeeBumpTransaction,
   TransactionBuilder,
@@ -41,9 +42,7 @@ const APPLICATION_STATUS_VARIANTS: readonly ApplicationStatus[] = [
  * `scValToNative` surfaces as the variant name string. Returns `undefined`
  * for any value that is not a known variant.
  */
-export function decodeApplicationStatus(
-  value: unknown,
-): ApplicationStatus | undefined {
+export function decodeApplicationStatus(value: unknown): ApplicationStatus | undefined {
   if (typeof value !== 'string') return undefined;
   return APPLICATION_STATUS_VARIANTS.find((variant) => variant === value);
 }
@@ -89,34 +88,32 @@ export class ContractService {
     description: string;
     goal: string;
     applicationDeadline: string | number | bigint;
-    token?: string;
   }): Promise<string> {
     const { creator, title, description, goal, applicationDeadline } = params;
     return this.buildTransaction(
       creator,
-      this.contract.call(
-        'create_pool',
-        nativeToScVal(creator, { type: 'address' }),
-        nativeToScVal(title, { type: 'string' }),
-        nativeToScVal(description, { type: 'string' }),
-        nativeToScVal(this.parseAmount(goal), { type: 'i128' }),
-        nativeToScVal(BigInt(applicationDeadline), { type: 'u64' }),
-      ),
+      this.client.create_pool({
+        creator,
+        title,
+        description,
+        goal: this.parseAmount(goal),
+        application_deadline: BigInt(applicationDeadline),
+      }),
     );
   }
 
-  buildDonateTransaction(
-    sourcePublicKey: string,
+  async buildDonateTransaction(
+    donor: string,
     poolId: number,
-    tokenAddress: string,
     amount: string,
+    tokenAddress = this.stellar.tokenAddress,
   ): Promise<string> {
     return this.buildTransaction(
-      sourcePublicKey,
+      donor,
       this.contract.call(
         'donate_with_token',
         nativeToScVal(poolId, { type: 'u32' }),
-        nativeToScVal(sourcePublicKey, { type: 'address' }),
+        nativeToScVal(donor, { type: 'address' }),
         nativeToScVal(tokenAddress, { type: 'address' }),
         nativeToScVal(this.parseAmount(amount), { type: 'i128' }),
       ),
@@ -124,17 +121,12 @@ export class ContractService {
   }
 
   buildDonateWithTokenTransaction(
-    sourcePublicKey: string,
+    donor: string,
     poolId: number,
     tokenAddress: string,
     amount: string,
   ): Promise<string> {
-    return this.buildDonateTransaction(
-      sourcePublicKey,
-      poolId,
-      tokenAddress,
-      amount,
-    );
+    return this.buildDonateTransaction(donor, poolId, amount, tokenAddress);
   }
 
   /**
@@ -165,6 +157,22 @@ export class ContractService {
       this.contract.call(
         'withdraw_unallocated_funds',
         nativeToScVal(poolId, { type: 'u32' }),
+        nativeToScVal(tokenAddress, { type: 'address' }),
+      ),
+    );
+  }
+
+  buildRefundTransaction(
+    donor: string,
+    poolId: number,
+    tokenAddress: string,
+  ): Promise<string> {
+    return this.buildTransaction(
+      donor,
+      this.contract.call(
+        'refund_donation',
+        nativeToScVal(poolId, { type: 'u32' }),
+        nativeToScVal(donor, { type: 'address' }),
         nativeToScVal(tokenAddress, { type: 'address' }),
       ),
     );
@@ -243,7 +251,7 @@ export class ContractService {
       return;
 
     const functionName = invocation.functionName().toString();
-    const [first, second, third] = invocation
+    const [first, second, third, fourth] = invocation
       .args()
       .map((arg) => String(scValToNative(arg)));
     switch (functionName) {
@@ -251,6 +259,9 @@ export class ContractService {
         if (first === wallet)
           return { type: 'pool_creation', amount: '0', recipient: wallet };
         return;
+      case 'donate_with_token':
+        if (second !== wallet || fourth === undefined) return;
+        return { type: 'donation', amount: fourth, recipient: first ?? '' };
       case 'donate':
         if (third !== undefined && second !== wallet) return;
         return {
@@ -258,6 +269,7 @@ export class ContractService {
           amount: third ?? second ?? '0',
           recipient: first ?? '',
         };
+      case 'withdraw_unallocated_funds':
       case 'withdraw':
         return { type: 'withdrawal', amount: '0', recipient: first ?? '' };
       case 'close_pool':
@@ -391,11 +403,13 @@ export class ContractService {
         nativeToScVal(poolId, { type: 'u32' }),
         nativeToScVal(donor, { type: 'address' }),
       );
-      return this.parseAmount(
-        typeof native === 'bigint' ? native : String(native),
-      );
+      return typeof native === 'bigint' ? native : BigInt(String(native));
     } catch (err: unknown) {
-      throw this.mapError(err);
+      this.logger.error(
+        `Failed to fetch contribution on-chain for poolId ${poolId}, donor ${donor}`,
+        err instanceof Error ? err.stack : String(err),
+      );
+      return 0n;
     }
   }
 
@@ -478,9 +492,31 @@ export class ContractService {
       'get_total_raised',
       nativeToScVal(poolId, { type: 'u32' }),
     );
-    return this.parseAmount(
-      typeof native === 'bigint' ? native : String(native),
-    );
+    return typeof native === 'bigint' ? native : BigInt(String(native));
+  }
+
+  async fetchPoolTokenOnChain(poolId: number): Promise<string | null> {
+    try {
+      const token = await this.simulateRead<unknown>(
+        'get_pool_token',
+        nativeToScVal(poolId, { type: 'u32' }),
+      );
+      if (typeof token !== 'string' || !StrKey.isValidContract(token)) {
+        throw new Error('Invalid token address returned by get_pool_token');
+      }
+      return token;
+    } catch (error) {
+      // The deployed ABI uses PoolNotFound (1) for an unconfigured token.
+      if (
+        error instanceof Error &&
+        /^get_pool_token simulation failed: [^\n]*Error\(Contract,\s*#1\)(?:[.,; \r\n]|$)/.test(
+          error.message,
+        )
+      ) {
+        return null;
+      }
+      throw error;
+    }
   }
 
   async getTotalRaisedOnChain(poolId: number): Promise<bigint> {
@@ -502,15 +538,36 @@ export class ContractService {
    * from a genuinely missing application.
    */
   async getApplicationStatusOnChain(
-    poolId: number,
     applicant: string,
   ): Promise<ApplicationStatus | undefined> {
-    const native = await this.simulateRead<unknown>(
-      'get_application_status',
-      nativeToScVal(poolId, { type: 'u32' }),
-      nativeToScVal(applicant, { type: 'address' }),
-    );
-    return decodeApplicationStatus(native);
+    const keypair = this.stellar.sourceSecret
+      ? Keypair.fromSecret(this.stellar.sourceSecret)
+      : Keypair.random();
+    const account = await this.rpcServer.getAccount(keypair.publicKey());
+    const tx = new TransactionBuilder(account, {
+      fee: BASE_FEE,
+      networkPassphrase: this.stellar.networkPassphrase,
+    })
+      .addOperation(
+        this.contract.call(
+          'get_application_status',
+          nativeToScVal(applicant, { type: 'address' }),
+        ),
+      )
+      .setTimeout(30)
+      .build();
+
+    const result = await this.rpcServer.simulateTransaction(tx);
+    if ('error' in result) {
+      throw new Error(
+        `get_application_status simulation failed: ${String(result.error)}`,
+      );
+    }
+
+    const retVal = result.result?.retval;
+    if (!retVal) return undefined;
+
+    return decodeApplicationStatus(scValToNative(retVal));
   }
 
   async getDonorCountOnChain(poolId: number): Promise<number> {

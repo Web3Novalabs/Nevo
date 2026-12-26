@@ -34,6 +34,14 @@ export class PoolResponseDto {
   @ApiProperty({ type: String, nullable: true })
   imageUrl: string | null;
 
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    maxLength: 56,
+    description: 'The indexed per-pool Stellar token contract, if configured.',
+  })
+  tokenAddress: string | null;
+
   @ApiProperty({ type: String, format: 'date-time' })
   createdAt: Date;
 
@@ -76,4 +84,17 @@ export class UnsignedTransactionDto {
 export class WithdrawTransactionDto extends UnsignedTransactionDto {
   @ApiProperty({ description: 'On-chain pool id.' })
   poolId: string;
+}
+
+export class PoolCategoryCountDto {
+  @ApiProperty({
+    description: 'Normalized (lowercase, trimmed) category name.',
+  })
+  category: string;
+
+  @ApiProperty({
+    type: 'integer',
+    description: 'Number of pools in this category.',
+  })
+  count: number;
 }

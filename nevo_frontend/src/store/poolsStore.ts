@@ -15,11 +15,12 @@ export interface Pool {
   status: PoolStatus;
   target: number;
   raised: number;
-  donorCount?: number;
   imageColor: string;
   creator?: string;
   createdAt?: string;
   tokenAddress?: string;
+  donorCount?: number;
+  applicationDeadline?: string | null;
 }
 
 interface PoolFilters {
@@ -38,6 +39,7 @@ interface PoolsState {
   sortBy: SortOption;
   loading: boolean;
   poolLoading: boolean;
+  poolNotFound: boolean;
   error: string | null;
   currentPool: Pool | null;
   setPools: (pools: Pool[]) => void;
@@ -72,6 +74,7 @@ export const usePoolsStore = create<PoolsState>()(
       sortBy: DEFAULT_SORT,
       loading: false,
       poolLoading: false,
+      poolNotFound: false,
       error: null,
       currentPool: null,
 
@@ -115,7 +118,12 @@ export const usePoolsStore = create<PoolsState>()(
       },
 
       fetchPool: async (id: number) => {
-        set({ poolLoading: true, error: null, currentPool: null });
+        set({
+          poolLoading: true,
+          poolNotFound: false,
+          error: null,
+          currentPool: null,
+        });
         try {
           const data = await apiClient.get<Pool>(`/pools/${id}`);
           set({ currentPool: data, poolLoading: false });
@@ -124,6 +132,7 @@ export const usePoolsStore = create<PoolsState>()(
           set({
             error: parseApiError(error) || 'Failed to fetch pool',
             poolLoading: false,
+            poolNotFound: (error as { status?: number })?.status === 404,
           });
           return null;
         }

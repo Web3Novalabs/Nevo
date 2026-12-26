@@ -4,13 +4,11 @@ import { useEffect, useRef, useState } from 'react';
 import { useWalletStore } from '@/src/store/walletStore';
 import { Spinner } from '@/components/Spinner';
 import {
-  SUPPORTED_WALLETS,
+  SUPPORTED_WALLET_IDS,
   WALLET_LABELS,
   isWalletAvailable,
   type WalletId,
 } from '@/app/stellar-wallets-kit';
-
-const walletIds = Object.keys(SUPPORTED_WALLETS) as WalletId[];
 
 function shortKey(key: string) {
   return `${key.slice(0, 4)}…${key.slice(-4)}`;
@@ -37,10 +35,10 @@ export default function ConnectWallet() {
   const triggerRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
-    const available = isWalletAvailable();
-    const results = Object.fromEntries(
-      walletIds.map((id) => [id, available])
-    ) as Record<WalletId, boolean>;
+    const results = {} as Record<WalletId, boolean>;
+    for (const id of SUPPORTED_WALLET_IDS) {
+      results[id] = isWalletAvailable();
+    }
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setAvailability(results);
     initialize();
@@ -170,17 +168,18 @@ export default function ConnectWallet() {
                 </button>
               </div>
               <ul className="space-y-2">
-                {walletIds.map((walletId) => {
-                  const installed = availability[walletId];
+                {SUPPORTED_WALLET_IDS.map((walletId) => {
+                  const wallet = { id: walletId, name: WALLET_LABELS[walletId] };
+                  const installed = availability[wallet.id];
                   return (
-                    <li key={walletId}>
+                    <li key={wallet.id}>
                       <button
                         type="button"
-                        onClick={() => handleConnect(walletId)}
+                        onClick={() => handleConnect(wallet.id)}
                         disabled={verifying}
                         className="flex w-full items-center justify-between rounded-lg border border-[var(--color-border)] px-3 py-2 text-sm font-medium hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors disabled:opacity-70 disabled:cursor-not-allowed"
                       >
-                        <span>{WALLET_LABELS[walletId]}</span>
+                        <span>{wallet.name}</span>
                         {!installed && (
                           <span className="text-xs font-normal text-[var(--color-text-muted)]">
                             Not detected

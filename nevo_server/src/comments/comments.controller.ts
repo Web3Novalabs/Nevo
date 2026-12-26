@@ -28,6 +28,7 @@ import { CommentsService } from './comments.service';
 import {
   CreateCommentDto,
   GetCommentsDto,
+  ReportCommentDto,
   UpdateCommentDto,
 } from './dto/create-comment.dto';
 
@@ -123,5 +124,32 @@ export class CommentsController {
     @Req() req: AuthenticatedRequest,
   ) {
     await this.commentsService.remove(poolId, commentId, req.user.publicKey);
+  }
+
+  @Post(':commentId/report')
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Report a comment for moderation' })
+  @ApiParam({ name: 'id', description: 'Pool ID', type: String })
+  @ApiParam({ name: 'commentId', description: 'Comment ID', type: String })
+  @ApiResponse({ status: 200, description: 'Comment reported' })
+  @ApiResponse({ status: 401, description: 'Unauthorized' })
+  @ApiResponse({ status: 404, description: 'Comment not found' })
+  @ApiResponse({ status: 409, description: 'Already reported by this user' })
+  @ApiResponse({ status: 429, description: 'Too many requests' })
+  async report(
+    @Param('id', ParseUUIDPipe) poolId: string,
+    @Param('commentId', ParseUUIDPipe) commentId: string,
+    @Body() dto: ReportCommentDto,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.commentsService.reportComment(
+      poolId,
+      commentId,
+      req.user.publicKey,
+      dto?.reason,
+    );
   }
 }

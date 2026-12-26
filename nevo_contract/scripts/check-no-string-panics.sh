@@ -5,7 +5,7 @@
 # `mod test...` / `// mod test...` / `#[cfg(test)]` line. Comment lines are ignored.
 set -euo pipefail
 
-LIB="${1:-contracts/hello-world/src/lib.rs}"
+LIB="${1:-contracts/nevo/src/lib.rs}"
 
 hits=$(awk '
   /^(\/\/ )?mod test/ || /^#\[cfg\(test\)\]/ { exit }

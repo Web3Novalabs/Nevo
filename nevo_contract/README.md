@@ -21,7 +21,7 @@ Nevo is a Soroban-based smart contract that enables decentralized donation pools
 ```
 nevo_contract/
 ├── contracts/
-│   └── hello-world/
+│   └── nevo/
 │       ├── src/
 │       │   ├── lib.rs                        # Main contract implementation
 │       │   ├── test.rs                       # Core functionality tests
@@ -133,6 +133,56 @@ pub struct Milestone {
 }
 ```
 
+### Storage Key Namespacing
+
+The contract uses a hierarchical key system to organize persistent storage:
+
+| Key Prefix | Purpose | Example |
+|-----------|---------|---------|
+| `pool_count` | Total number of pools created | Counter for generating pool IDs |
+| `p` | Legacy pool data (replaced by direct ID indexing) | Compatibility layer |
+| `metadata` | Pool title and description | `("metadata", pool_id)` |
+| `pool_school` | School linked to a pool | `("pool_school", pool_id)` |
+| `a_count_*` | Application count for a pool | `("a_count_", pool_id)` |
+| `a_*` | Individual applications | `("a_", pool_id, app_id)` |
+| `ap_*` | Application tracking by student | `("ap_", pool_id, student)` |
+| `claimed_amount` | Claimed funds tracking | `("claimed_amount", pool_id, student)` |
+| `milestones` | Student milestones | `("milestones", pool_id, student)` |
+| `pool_deadline` | Refund deadline (ledger sequence) | `("pool_deadline", pool_id)` |
+| `school_reg` | Registered school mapping | `("school_reg", school_address)` |
+| `admin` | Platform admin address | "admin" |
+| `unclaimed_fees` | Accumulated protocol fees, per token | `("unclaimed_fees", token)` |
+| `pool_approved` | Sum of approved amounts in a pool | `("pool_approved", pool_id)` |
+| `creation_fee` | Pool creation fee | "creation_fee" |
+
+### Storage Tiers and TTL Strategy
+
+Soroban persistent storage entries expire after their time-to-live (TTL) elapses
+and must be restored before they can be read again. To keep long-running pools
+usable without manual restore operations, the contract splits state between
+**instance** and **persistent** storage and actively extends TTLs.
+
+#### Instance storage (contract-wide config)
+
+Global configuration is stored in instance storage, which shares a single TTL
+with the contract instance:
+
+- `admin` — platform administrator address
+- `creation_fee` — pool creation fee
+- `crowdfunding_token` — token used for crowdfunding donations
+- `pool_count` — total number of pools created (pool ID counter)
+
+The instance TTL is extended on every write to these values, so the contract
+instance stays alive as long as it is being used.
+
+#### Persistent storage (per-entity data)
+
+Entity data lives in persistent storage and has its own TTL per key:
+
+- Pools (`pool`, `metadata`, `pool_school`, `pool_deadline`, ...)
+- Contributions and donor markers (`contribution`, `(pool_id, "donor", donor)`)
+- Applications (`a_*`, `ap_*`, `app_status`, `milestones`, `claimed_amount`)
+- School registrations (`school_reg`) and accumulated fees (`unclaimed_fees`)
 ### Storage Key Namespacing and Tiers
 
 Every key the contract writes, with the storage tier it lives in. **Instance**
@@ -142,6 +192,7 @@ have their own TTL.
 | Key | Tier | Holds | Written by |
 |-----|------|-------|------------|
 | `admin` | instance | Platform admin address | `set_admin` |
+| `schema_version` | instance | Storage schema version | first `set_admin`, `migrate` |
 | `pool_count` | instance | Pool ID counter | `create_pool` |
 | `creation_fee` | instance | Fee charged on pool creation | `set_creation_fee` |
 | `crowdfunding_token` | instance | Global donation token | `set_crowdfunding_token` |
@@ -246,6 +297,26 @@ Sets the platform administrator address.
 - **Authorization**: Requires admin address to sign
 - **Events**: Emits `ADMIN_SET` event
 
+#### `pause(env, admin)` / `unpause(env, admin)`
+Stops or resumes the whole contract (circuit breaker). While paused, every
+state-changing function fails with `ContractPaused`, except the ones needed for
+recovery: `unpause`, `upgrade`, `request_emergency_withdraw` and
+`execute_emergency_withdraw`. Getters keep working. `set_admin` is blocked too,
+so unpause first to change the admin.
+- **Authorization**: Requires the stored admin to sign
+- **Errors**: `AdminNotSet`, `UnauthorizedAdmin`, `ContractPaused` (already paused), `ContractNotPaused`
+- **Events**: Emits `paused` / `unpaused` with the admin address
+
+#### `is_paused(env) -> bool`
+Returns whether the whole contract is paused. This is separate from a pool's own `Paused` state.
+
+#### `migrate(env, admin)`
+Runs the pending storage migrations after `upgrade` and records the new storage
+schema version. Each step runs once; calling it again when storage is current
+does nothing. See [Upgrading a Deployed Contract](#upgrading-a-deployed-contract).
+- **Authorization**: Requires the stored admin to sign
+- **Errors**: `AdminNotSet`, `UnauthorizedAdmin`, `SchemaDowngrade` (stored version is newer than the code)
+
 #### `register_school(env, admin, school)`
 Registers a school for pool linkage and application approvals.
 - **Authorization**: Requires admin to sign
@@ -261,21 +332,29 @@ Checks if a school is registered in the system.
 
 #### `create_pool(env, creator, title, description, goal, application_deadline) -> u32`
 Creates a new donation pool.
+- **Authorization**: Requires `creator` to sign (`creator.require_auth()`).
+- **Fee**: Always charges the configured creation fee (if > 0) in the configured crowdfunding token (`set_crowdfunding_token`).
 - **Returns**: Pool ID
 - **Constraints**: Description must be ≤ 500 characters; `application_deadline` is a ledger sequence
-- **Events**: Emits `POOL_CREATED` event with creator, goal, title, and description
+- **Events**: Emits `FEE_PAID` (if fee > 0) and `POOL_CREATED` event with creator, goal, title, and description
 
 #### `create_pool_for_school(env, creator, title, description, goal, school, application_deadline) -> u32`
-Creates a pool linked to a registered school.
-- **Authorization**: Requires creator to sign
-- **Errors**: `SchoolNotRegistered`
-- **Events**: Emits `POOL_CREATED` event and links school
+Creates a pool linked to a registered school and charges the configured creation fee (if > 0).
+- **Authorization**: Requires `creator` and `school` to sign
+- **Errors**: `SchoolNotRegistered`, `CrowdfundingTokenNotSet`
+- **Events**: Emits `FEE_PAID` (if fee > 0), `POOL_CREATED`, and `schl_lnkd`
 
 #### `set_pool_deadline(env, pool_id, deadline)`
 Sets the explicit refund deadline for a pool.
 - **Authorization**: Requires pool sponsor to sign
 - **Constraints**: `deadline >= application_deadline` (ledger sequences); contradictory deadlines are rejected
 - **Events**: Emits `ddln_set` event
+
+#### `create_pool_with_fee(env, creator, title, description, goal, application_deadline, fee_token) -> u32` *(deprecated alias)*
+Deprecated thin alias for `create_pool` (along with `create_campaign_with_fee`). Retained for backwards compatibility with existing callers; validates `fee_token` against the configured crowdfunding token when a fee is due and routes through the shared internal pool creator.
+- **Authorization**: Requires `creator` to sign
+- **Constraints**: A non-zero fee must be paid in the crowdfunding token set via `set_crowdfunding_token`
+- **Errors**: `CrowdfundingTokenNotSet`, `InvalidTokenAddress`
 
 #### `get_pool(env, pool_id) -> (u32, Address, u128, u128, bool, u64)`
 Retrieves pool information as a tuple.
@@ -311,8 +390,10 @@ Returns the current `PoolState` of a pool (`Active`, `Paused`, `Completed`,
 - **Returns**: The pool's `PoolState`
 - **Errors**: `PoolNotFound` if the pool does not exist
 
-##### `get_unclaimed_fees(env) -> i128`
-Returns the accumulated protocol fees that have not yet been claimed.
+##### `get_unclaimed_fees(env, token) -> i128`
+Returns the protocol fees accrued in `token` that have not yet been claimed.
+Fees are tracked per token, and `claim_protocol_fees(admin, token)` pays out
+only that token's balance.
 - **Returns**: The unclaimed fee balance as `i128` (0 when none accrued)
 
 ##### `get_emergency_withdrawal(env, pool_id) -> EmergencyWithdrawalRequest`
@@ -363,6 +444,14 @@ Allows the linked school (or the platform admin) to approve or reject an applica
 - **Errors**: `OnlyLinkedSchoolCanApprove`, `StudentHasNotApplied`, invalid-transition error
 - **Events**: Emits distinct approve, reject and revoke events with student and new status
 
+#### `set_approved_amount(env, school, pool_id, student, amount)`
+Sets how much an approved student may claim. Until it is called, the approved
+amount is zero and nothing can be claimed.
+- **Authorization**: Requires the linked school to sign
+- **Constraints**: The application must be `Approved`, `amount` must be positive and at least what the student has already claimed, and the pool's approved amounts together cannot exceed `pool.collected`. Changing the amount requires setting the milestones up again
+- **Errors**: `PoolNotFound`, `PoolIsClosed`, `InvalidPoolState`, `OnlyLinkedSchoolCanApprove`, `StudentHasNotApplied`, `ApplicationNotApproved`, `InvalidAmount`, `Insolvency`
+- **Events**: Emits `app_amt` event with student and amount
+
 #### `get_application_status(env, pool_id, student) -> ApplicationStatus`
 Returns the typed status of a student's application (`Pending`, `Approved` or `Rejected`).
 - **Errors**: `StudentHasNotApplied`
@@ -374,7 +463,7 @@ Returns the typed status of a student's application (`Pending`, `Approved` or `R
 #### `setup_application_milestones(env, pool_id, student, milestones: Vec<Milestone>)`
 Sets up payment milestones for an approved student.
 - **Authorization**: Requires the linked school (or the platform admin) to sign — the student cannot configure their own schedule
-- **Constraints**: Sum of milestone amounts must equal pool goal
+- **Constraints**: Sum of milestone amounts must equal the student's approved amount
 - **Errors**: `PoolNotFound`, `OnlyLinkedSchoolCanApprove`
 - **Events**: Emits `MILESTONES_SET` event
 
@@ -405,9 +494,12 @@ Allows pool sponsor to withdraw surplus funds not locked by active applications.
 - **Constraints**: Pool must exist, surplus must be > 0
 - **Events**: Updates pool state
 
-#### `set_application_status(env, pool_id, student, status: ApplicationStatus)`
-Sets the approval status for a student application (internal function). Accepts
-only the typed `ApplicationStatus` enum and enforces the state machine above.
+#### `set_application_status(env, caller, pool_id, student, status: ApplicationStatus)`
+Sets the approval status for a student application, under the same rules as
+`approve_application`.
+- **Authorization**: Requires the linked school or the platform admin to sign
+- **Constraints**: The student must have applied, the pool must not be closed or cancelled, and the status cannot change once funds have been claimed
+- **Errors**: `PoolNotFound`, `PoolIsClosed`, `InvalidPoolState`, `UnauthorizedAdmin`, `StudentHasNotApplied`, `InvalidStatusTransition`
 
 ---
 
@@ -431,6 +523,11 @@ All contract errors are defined in `ContractError` enum with numeric codes. The 
 | 12 | `PoolNotExpired` | Pool deadline has not passed |
 | 13 | `NoContributionToRefund` | Donor has no contribution to refund |
 | 14 | `SchoolNotRegistered` | School is not registered |
+| 15 | `EmergencyWithdrawalAlreadyRequested` | Emergency withdrawal already pending for this pool |
+| 16 | `EmergencyWithdrawalNotRequested` | No emergency withdrawal pending for this pool |
+| 17 | `InsufficientPoolFunds` | Amount exceeds the pool's remaining `collected` balance |
+| 18 | `EmergencyRequesterNotAdmin` | Requesting admin was rotated out before execution |
+| 19 | `InvalidAmount` | Amount must be positive |
 
 ---
 
@@ -448,14 +545,18 @@ The contract emits events for all state-changing operations, enabling real-time 
 | Pool Closed | `pool_cls` | `close_pool()` |
 | Application Submitted | `app_sub` | `apply_to_pool()` |
 | Application Approved | `app_aprvd` | `approve_application()` |
+| Amount Approved | `app_amt` | `set_approved_amount()` |
 | Milestones Set | `mile_set` | `setup_application_milestones()` |
 | Funds Claimed | `fund_clmd` | `claim_funds()` |
 | Fees Claimed | `fees_clmd` | (fee claiming operations) |
 | Donation Refund | `don_refnd` | (refund operations) |
 | Deadline Set | `ddln_set` | (deadline setting) |
 | Pool State Set | `pool_stat` | (state changes) |
+| Emergency Withdrawal Cancelled | `emrg_cncl` | `cancel_emergency_withdraw()` |
 | School Registered | `schl_reg` | `register_school()` |
 | Admin Set | `admin_set` | `set_admin()` |
+| Contract Paused | `paused` | `pause()` |
+| Contract Unpaused | `unpaused` | `unpause()` |
 | Fee Updated | `fee_upd` | (fee updates) |
 
 For detailed event documentation, see [EVENTS_REFERENCE.md](./EVENTS_REFERENCE.md).
@@ -559,27 +660,68 @@ Tests token transfer failure scenarios:
 
 ### Deploy to Testnet
 
-```bash
-# Set up environment
-export SOROBAN_ACCOUNT=<your-account>
-export SOROBAN_RPC_URL=https://soroban-testnet.stellar.org
+`scripts/deploy-testnet.sh` builds and optimizes the contract, deploys it to
+testnet, sets the admin, and sets the crowdfunding token to the native XLM
+Stellar Asset Contract (SAC).
 
-# Deploy contract
-soroban contract deploy \
-  --wasm nevo_contract/target/wasm32-unknown-unknown/release/nevo_contract.wasm \
-  --source-account $SOROBAN_ACCOUNT
-```
+Prerequisites:
 
-### Initialize Contract
-
-After deployment, initialize the admin:
+- Rust with the `wasm32v1-none` target (`rustup target add wasm32v1-none`)
+- [Stellar CLI](https://developers.stellar.org/docs/tools/cli/install-cli)
 
 ```bash
-soroban contract invoke \
-  --id <contract-id> \
-  --source-account $SOROBAN_ACCOUNT \
-  -- set_admin --admin <admin-address>
+cd nevo_contract
+./scripts/deploy-testnet.sh
 ```
+
+The script signs with the Stellar CLI identity `nevo-testnet-deployer`, which
+becomes the contract admin. If that identity does not exist, the script creates
+it and funds it with Friendbot. To use another funded identity, pass its name:
+
+```bash
+./scripts/deploy-testnet.sh my-identity
+```
+
+Progress goes to stderr and the resulting env lines to stdout:
+
+```bash
+# nevo_server/.env
+CONTRACT_ID=C...
+TOKEN_ADDRESS=C...
+
+# nevo_frontend/.env.local
+NEXT_PUBLIC_CONTRACT_ID=C...
+```
+
+Copy them into the two files and restart both apps. Every run deploys a new
+contract with empty state. If a step fails after the deploy, the script has
+already printed the new contract ID, so you can finish with
+`stellar contract invoke`.
+
+### Upgrading a Deployed Contract
+
+The contract stores a storage schema version (`schema_version`, set on the
+first `set_admin`). When the code expects a newer version than the one stored,
+every state-changing function fails with `MigrationRequired` until the admin
+runs `migrate`. Getters keep working. An upgrade has three steps:
+
+```bash
+# 1. Upload the new WASM and note the returned hash
+stellar contract upload --wasm target/wasm32v1-none/release/nevo.wasm \
+  --source <admin-identity> --network testnet
+
+# 2. Point the contract at the new code
+stellar contract invoke --id <CONTRACT_ID> --source <admin-identity> --network testnet \
+  -- upgrade --admin <ADMIN_ADDRESS> --new_wasm_hash <WASM_HASH>
+
+# 3. Run the storage migrations for the new schema version
+stellar contract invoke --id <CONTRACT_ID> --source <admin-identity> --network testnet \
+  -- migrate --admin <ADMIN_ADDRESS>
+```
+
+`migrate` is idempotent and refuses to run when the stored version is newer than
+the code (`SchemaDowngrade`). A change to the storage layout bumps
+`SCHEMA_VERSION` in `lib.rs` and adds the matching step to `run_migration_step`.
 
 ---
 
@@ -622,7 +764,12 @@ soroban contract invoke \
    approve_application(env, pool_id, school, student, true);
    ```
 
-3. **Set Up Milestones** (Linked School or Admin)
+3. **School Sets the Approved Amount** (within what the pool has collected)
+   ```rust
+   set_approved_amount(env, school, pool_id, student, 100_000_000);
+   ```
+
+4. **Set Up Milestones** (Linked School or Admin)
    ```rust
    let milestones = Vec::from_array(&env, [
        Milestone { amount: 25_000_000 },
@@ -633,7 +780,12 @@ soroban contract invoke \
    setup_application_milestones(env, pool_id, student, milestones);
    ```
 
-4. **Claim Funds** (Student, in installments)
+5. **Release Milestones** (Linked School)
+   ```rust
+   release_milestone(env, pool_id, school, student, 0);
+   ```
+
+6. **Claim Funds** (Student, in installments)
    ```rust
    claim_funds(env, student, pool_id, 25_000_000, token_address);
    ```
@@ -649,6 +801,7 @@ Key configuration values defined in the contract:
 | `MAX_DESCRIPTION_LENGTH` | 500 | Max characters in pool description |
 | `MAX_URL_LENGTH` | 256 | Max characters for URL fields |
 | `MAX_IMAGE_HASH_LENGTH` | 64 | Max characters for image hash |
+| `GRACE_PERIOD_SECS` | 86400 | 24-hour grace period before an emergency withdrawal can execute |
 | `GRACE_PERIOD_SECS` | 86400 | 24-hour grace period (legacy, seconds) |
 | `REFUND_GRACE_PERIOD_LEDGERS` | 17280 | ~24 hours in ledger blocks; grace period applied to the refund window |
 
@@ -712,6 +865,9 @@ Potential improvements tracked in GitHub issues:
 - `pool_deadline >= application_deadline` is enforced; contradictory deadlines are rejected
 - Pools without an explicit refund deadline become refundable at `application_deadline + REFUND_GRACE_PERIOD_LEDGERS`
 - Grace periods prevent manipulation of refund eligibility
+- Emergency withdrawals pause the pool while pending, can be cancelled by the admin, pay out only to the current admin, and are capped at the pool's own `collected` balance; executing one moves the pool to `Cancelled` (no further donations or claims)
+- After an emergency withdrawal, donors may still use `refund_donation()` under the usual deadline rules, but only while their full contribution fits in what is left in the pool; if the pool was emptied, refunds fail with `InsufficientPoolFunds` and must be settled off-chain by the admin who received the funds
+- Deterministic timestamp helpers used in testing
 - Deterministic ledger helpers used in testing
 
 ### Token Handling

@@ -7,7 +7,7 @@ import {
 } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, IsNull, Repository } from 'typeorm';
+import { DataSource, IsNull, QueryFailedError, Repository } from 'typeorm';
 import {
   Address,
   Asset,
@@ -27,6 +27,7 @@ import { DonationsService } from '../donations/donations.service.js';
 import { HistoryService } from '../transactions/history.service.js';
 import { StellarConfig } from '../contract/stellar.config.js';
 import { Pool, PoolStatus } from '../pools/pool.entity.js';
+import { Donation } from '../donations/donation.entity.js';
 import { SyncState } from './sync-state.entity.js';
 import { ProcessedEvent } from './processed-event.entity.js';
 import { IndexerDeadLetter } from './indexer-dead-letter.entity.js';
@@ -116,9 +117,10 @@ export class SyncService implements OnModuleInit {
     this.rpcServer = new StellarRpc.Server(stellar.rpcUrl);
     this.handlers = {
       pool_crtd: (e) => this.processPoolCreatedEvent(e),
-      contrib: (e) => this.processContributionEvent(e),
+      pool_tok: (e) => this.processPoolTokenSetEvent(e),
+      contrib: (e) => this.processDonationEvent(e),
       pool_cls: (e) => this.processPoolClosedEvent(e),
-      don_refnd: (e) => this.processDonationRefundedEvent(e),
+      don_refnd: (e) => this.processRefundEvent(e),
       app_sub: (e) => this.processApplicationSubmittedEvent(e),
       pool_stat: (e) => this.processPoolStateEvent(e),
     };
@@ -423,6 +425,8 @@ export class SyncService implements OnModuleInit {
    * - `topic[1]` — The on-chain pool identifier (`contractPoolId`).
    * - `value[0]` — Wallet address of the pool creator (`creatorWallet`).
    * - `value[1]` — Fundraising goal amount in base units (`goal`).
+   * - `value[2]` — Pool title (`title`).
+   * - `value[3]` — Pool description (`description`).
    *
    * The method first checks for duplicate transactions (both within-run and persisted).
    * If the transaction is not a duplicate, it upserts the pool record via `PoolsService`.
@@ -433,11 +437,15 @@ export class SyncService implements OnModuleInit {
     const contractPoolId = event.topic[1];
     const creatorWallet = event.value[0];
     const goal = event.value[1];
+    const title = event.value[2];
+    const description = event.value[3];
 
     await this.poolsService.upsertFromChain({
       contractPoolId,
       creatorWallet,
       goal,
+      title,
+      description,
     });
     if (event.txHash) {
       await this.history?.record(creatorWallet, {
@@ -448,6 +456,21 @@ export class SyncService implements OnModuleInit {
         recipient: creatorWallet,
       });
     }
+  }
+
+  async processPoolTokenSetEvent(event: HorizonContractEvent): Promise<void> {
+    const contractPoolId = event.topic[1];
+    const tokenAddress = event.value[1];
+    if (
+      !contractPoolId ||
+      !/^\d+$/.test(contractPoolId) ||
+      Number(contractPoolId) > 0xffffffff ||
+      !tokenAddress ||
+      !StrKey.isValidContract(tokenAddress)
+    ) {
+      throw new Error('Invalid pool_tok event');
+    }
+    await this.poolsService.setTokenFromChain(contractPoolId, tokenAddress);
   }
 
   /**
@@ -595,6 +618,13 @@ export class SyncService implements OnModuleInit {
    * Processes a `contrib` (contribution) event emitted by the contract's
    * `donate` / `donate_with_token` functions.
    *
+   * Both `recordDonation` and the subsequent `incrementRaised` / `setRaised`
+   * are executed inside a single Postgres transaction (issue #1695) so a
+   * crash between the two writes cannot leave an uncounted row.
+   * `incrementRaised` is skipped when `recordDonation` returns an existing
+   * row (unique-constraint hit on `tx_hash`), preventing double-counting of
+   * replayed events.
+   *
    * Expected event shape:
    * - `topic[0]` — Event symbol `"contrib"`.
    * - `topic[1]` — The on-chain pool identifier (`contractPoolId`).
@@ -604,13 +634,9 @@ export class SyncService implements OnModuleInit {
    *   (`newTotal`), **not** an asset code.
    * - `txHash` — **Required** for contribution events. If missing, the event is skipped with a warning.
    *
-   * The exact token contract is read from the transaction, the display asset
-   * code is derived from it, the donation is recorded via `DonationsService.recordDonation()`, and the
-   * pool's raised amount is set to the running total from the event.
-   *
    * @param event - The Horizon contract event to process.
    */
-  async processContributionEvent(event: HorizonContractEvent): Promise<void> {
+  async processDonationEvent(event: HorizonContractEvent): Promise<void> {
     if (!event.txHash) {
       this.logger.warn('Contribution event missing txHash — skipping');
       return;
@@ -623,7 +649,7 @@ export class SyncService implements OnModuleInit {
 
     // The event carries no token, so read it from the donation transaction.
     const pool = await this.poolsService.findByContractId(contractPoolId);
-    const poolToken = (pool as (Pool & { token?: string | null }) | null)?.token;
+    const poolToken = pool?.tokenAddress;
     const tokenContract =
       (await this.resolveDonationToken(
         event.txHash,
@@ -635,46 +661,109 @@ export class SyncService implements OnModuleInit {
     }
     const asset = this.assetCode(tokenContract, poolToken);
 
-    try {
-      await this.donationsService.recordDonation({
-        poolId: contractPoolId,
-        donorWallet,
-        amount,
-        asset,
-        tokenContract,
-        txHash: event.txHash,
-      });
-    } catch (error) {
-      if (
-        error instanceof Error &&
-        (error as NodeJS.ErrnoException).code === '23505'
-      ) {
-        this.logger.warn(
-          `Donation already recorded for tx ${event.txHash} — skipping`,
-        );
-        return;
-      }
-      throw error;
-    }
+    const donationData = {
+      poolId: contractPoolId,
+      donorWallet,
+      amount,
+      asset,
+      tokenContract,
+      txHash: event.txHash,
+    };
 
-    // The contract publishes the running total as `value[2]`; prefer it over
-    // incrementing so the stored total stays in sync with on-chain state.
-    if (newTotal !== undefined && newTotal !== '') {
-      await this.poolsService.setRaised(contractPoolId, newTotal);
+    // Issue #1695: wrap recordDonation + raised update in a single atomic
+    // transaction so a crash between the two writes cannot leave the pool
+    // balance inconsistent.  When recordDonation returns an existing row
+    // (duplicate tx_hash), raised is NOT incremented a second time.
+    let isNewRow = true;
+
+    if (this.dataSource) {
+      await this.dataSource.transaction(async (manager) => {
+        const donationRepo = manager.getRepository(Donation);
+
+        try {
+          await donationRepo.save(
+            donationRepo.create({
+              poolId: donationData.poolId,
+              donorWallet: donationData.donorWallet,
+              amount: donationData.amount,
+              asset: donationData.asset,
+              tokenContract: donationData.tokenContract ?? null,
+              txHash: donationData.txHash,
+            }),
+          );
+        } catch (error) {
+          if (
+            error instanceof QueryFailedError &&
+            'code' in error.driverError &&
+            (error.driverError as { code?: string }).code === '23505'
+          ) {
+            // Duplicate: donation already recorded — do not increment raised.
+            isNewRow = false;
+            return;
+          }
+          throw error;
+        }
+
+        // Only update raised when a new donation row was actually inserted.
+        const poolRepo = manager.getRepository(Pool);
+        const poolRecord = await poolRepo.findOne({
+          where: { contractPoolId },
+        });
+        if (poolRecord) {
+          if (newTotal !== undefined && newTotal !== '') {
+            poolRecord.raised = newTotal;
+          } else {
+            const currentRaised = BigInt(poolRecord.raised || '0');
+            poolRecord.raised = (currentRaised + BigInt(amount)).toString();
+          }
+          await poolRepo.save(poolRecord);
+        }
+      });
     } else {
-      await this.poolsService.incrementRaised(contractPoolId, amount);
+      // Fallback path (no DataSource injected, e.g. tests without a real DB).
+      try {
+        await this.donationsService.recordDonation(donationData);
+      } catch (error) {
+        if (
+          error instanceof Error &&
+          (error as NodeJS.ErrnoException).code === '23505'
+        ) {
+          this.logger.warn(
+            `Donation already recorded for tx ${event.txHash} — skipping`,
+          );
+          return;
+        }
+        throw error;
+      }
+
+      if (newTotal !== undefined && newTotal !== '') {
+        await this.poolsService.setRaised(contractPoolId, newTotal);
+      } else {
+        await this.poolsService.incrementRaised(contractPoolId, amount);
+      }
     }
 
     // Mirror the contract: a contribution that reaches the goal moves the
     // pool to Completed (`donate` sets `PoolState::Completed` when
     // `collected >= goal`).
-    const updated = await this.poolsService.findByContractId(contractPoolId);
-    if (
-      updated &&
-      BigInt(updated.raised || '0') >= BigInt(updated.goal || '0')
-    ) {
-      await this.poolsService.markStatus(contractPoolId, PoolStatus.Completed);
+    if (isNewRow) {
+      const updated = await this.poolsService.findByContractId(contractPoolId);
+      if (
+        updated &&
+        BigInt(updated.raised || '0') >= BigInt(updated.goal || '0')
+      ) {
+        await this.poolsService.markStatus(contractPoolId, PoolStatus.Completed);
+      }
     }
+  }
+
+  /**
+   * Alias kept for backward compatibility with existing callers that use the
+   * old name `processContributionEvent`.
+   * @deprecated Use `processDonationEvent` instead.
+   */
+  async processContributionEvent(event: HorizonContractEvent): Promise<void> {
+    return this.processDonationEvent(event);
   }
 
   /**
@@ -689,14 +778,12 @@ export class SyncService implements OnModuleInit {
    *   emitted by earlier contract versions omit it, and it is not read here.
    * - `txHash` — **Required** for refund events. If missing, the event is skipped with a warning.
    *
-   * Decrements the pool's raised amount by the refunded amount and marks the
-   * corresponding donation as refunded.
+   * Persists the refund, marks matching donations, and decrements raised in
+   * one transaction. Replayed refund transactions are ignored by recordRefund.
    *
    * @param event - The Horizon contract event to process.
    */
-  async processDonationRefundedEvent(
-    event: HorizonContractEvent,
-  ): Promise<void> {
+  async processRefundEvent(event: HorizonContractEvent): Promise<void> {
     if (!event.txHash) {
       this.logger.warn('Refund event missing txHash — skipping');
       return;
@@ -712,5 +799,16 @@ export class SyncService implements OnModuleInit {
       amount,
       txHash: event.txHash,
     });
+  }
+
+  /**
+   * Alias kept for backward compatibility with existing callers that use the
+   * old name `processDonationRefundedEvent`.
+   * @deprecated Use `processRefundEvent` instead.
+   */
+  async processDonationRefundedEvent(
+    event: HorizonContractEvent,
+  ): Promise<void> {
+    return this.processRefundEvent(event);
   }
 }

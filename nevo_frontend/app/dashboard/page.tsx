@@ -19,7 +19,9 @@ import {
 } from '@/lib/api-client';
 
 type ActionModal =
-  { type: 'withdraw'; pool: Pool } | { type: 'archive'; pool: Pool } | null;
+  | { type: 'withdraw'; pool: Pool }
+  | { type: 'archive'; pool: Pool }
+  | null;
 
 function DashboardPageContent() {
   const { publicKey, loading, initialize } = useWalletStore();
@@ -29,20 +31,15 @@ function DashboardPageContent() {
   const [actionModal, setActionModal] = useState<ActionModal>(null);
   const [confirming, setConfirming] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-  const { submit } = useXdrTransaction();
-  const signAndSubmit = useCallback(
-    (unsignedXdr: string) =>
-      submit(() => Promise.resolve(unsignedXdr), submitSignedXdr),
-    [submit]
-  );
+  const { signAndSubmit } = useXdrTransaction();
 
   const loadPools = useCallback(async () => {
     if (!publicKey) return;
     setLoadingPools(true);
     setError(null);
     try {
-      const { data } = await fetchCreatorPools(publicKey);
-      setPools(data ?? []);
+      const data = await fetchCreatorPools(publicKey);
+      setPools((data ?? []) as unknown as Pool[]);
     } catch (err) {
       const message =
         err instanceof Error ? err.message : 'Failed to load pools';
@@ -60,13 +57,16 @@ function DashboardPageContent() {
 
   useEffect(() => {
     if (!publicKey) return;
-    void Promise.resolve().then(loadPools);
+    void loadPools();
   }, [publicKey, loadPools]);
 
   // ── Summary metrics ────────────────────────────────────────────────────
   const totalRaised = pools.reduce((s, p) => s + p.raised, 0);
   const activePools = pools.filter((p) => p.status === 'Active').length;
-  const totalContributors = pools.reduce((s, p) => s + (p.donorCount ?? 0), 0);
+  const totalContributors = pools.reduce(
+    (s, p) => s + (p.donorCount ?? 0),
+    0
+  );
 
   // ── Bulk selection helpers ─────────────────────────────────────────────
   const allSelected = pools.length > 0 && selectedIds.size === pools.length;

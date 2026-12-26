@@ -10,6 +10,8 @@ import { DonationsController } from '../donations/donations.controller';
 import { DonationsService } from '../donations/donations.service';
 import { PoolsController } from '../pools/pools.controller';
 import { PoolsService } from '../pools/pools.service';
+import { StatsController } from '../stats/stats.controller';
+import { StatsService } from '../stats/stats.service';
 
 jest.mock('../contract/contract.service', () => ({
   ContractService: class ContractService {},
@@ -22,23 +24,26 @@ describe('OpenAPI response schemas', () => {
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({
-      controllers: [AuthController, DonationsController, PoolsController],
+      controllers: [
+        AuthController,
+        DonationsController,
+        PoolsController,
+        StatsController,
+      ],
       providers: [
         { provide: AuthService, useValue: {} },
         { provide: NonceService, useValue: {} },
         { provide: DonationsService, useValue: {} },
         { provide: PoolsService, useValue: {} },
         { provide: ContractService, useValue: {} },
+        { provide: StatsService, useValue: {} },
       ],
     })
       .overrideGuard(JwtAuthGuard)
       .useValue({ canActivate: () => true })
       .compile();
     const app = moduleRef.createNestApplication();
-    document = SwaggerModule.createDocument(
-      app,
-      new DocumentBuilder().build(),
-    );
+    document = SwaggerModule.createDocument(app, new DocumentBuilder().build());
     await app.close();
   });
 
@@ -49,6 +54,9 @@ describe('OpenAPI response schemas', () => {
     'DonationResponseDto',
     'PaginatedDonationsDto',
     'AuthResultDto',
+    'StatsResponseDto',
+    'PoolStatusCountsDto',
+    'AssetTotalDto',
   ])('contains the %s schema', (name) => {
     const schema = document.components?.schemas?.[name] as Schema;
     expect(Object.keys(schema?.properties ?? {}).length).toBeGreaterThan(0);
@@ -63,9 +71,48 @@ describe('OpenAPI response schemas', () => {
     );
   });
 
-  it('references a named schema from every pools, donations and auth success response', () => {
+  it('documents a nullable pool token and the authenticated refund response', () => {
+    const pool = document.components?.schemas?.PoolResponseDto as Schema;
+    expect(pool.properties?.tokenAddress).toMatchObject({
+      type: 'string',
+      nullable: true,
+      maxLength: 56,
+    });
+    const refund = document.paths['/pools/{id}/refund']?.post;
+    expect(refund?.security).toEqual([{ bearer: [] }]);
+    expect(refund?.responses).toHaveProperty('201');
+  });
+
+  it('documents all pool statuses and fundedPools on StatsResponseDto', () => {
+    const stats = document.components?.schemas?.StatsResponseDto as Schema;
+    expect(Object.keys(stats.properties ?? {})).toEqual(
+      expect.arrayContaining([
+        'totalRaised',
+        'activePools',
+        'completedPools',
+        'poolsByStatus',
+        'fundedPools',
+        'uniqueDonors',
+      ]),
+    );
+    const counts = document.components?.schemas?.PoolStatusCountsDto as Schema;
+    expect(Object.keys(counts.properties ?? {})).toEqual(
+      expect.arrayContaining([
+        'Active',
+        'Paused',
+        'Completed',
+        'Cancelled',
+        'Disbursed',
+        'Closed',
+      ]),
+    );
+  });
+
+  it('references a named schema from every pools, donations, stats and auth success response', () => {
     const operations = Object.entries(document.paths)
-      .filter(([path]) => /^\/(pools|auth|users\/me\/donations)/.test(path))
+      .filter(([path]) =>
+        /^\/(pools|auth|stats|users\/me\/donations)/.test(path),
+      )
       .flatMap(([path, item]) =>
         ['get', 'post', 'patch'].flatMap((method) => {
           const op = (item as Record<string, any>)[method];
