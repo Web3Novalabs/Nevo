@@ -148,4 +148,21 @@ describe('FilterPoolsDto (GET /pools query contract)', () => {
       .expect(400);
     expect(findAll).not.toHaveBeenCalled();
   });
+
+  it('accepts category of 100 characters and trims whitespace', async () => {
+    const category = 'c'.repeat(100);
+    await request(app.getHttpServer())
+      .get('/pools')
+      .query({ category: `  ${category}  ` })
+      .expect(200);
+    expect(findAll).toHaveBeenCalledWith(expect.objectContaining({ category }));
+  });
+
+  it('rejects category longer than 100 characters with 400', async () => {
+    await request(app.getHttpServer())
+      .get('/pools')
+      .query({ category: 'c'.repeat(101) })
+      .expect(400);
+    expect(findAll).not.toHaveBeenCalled();
+  });
 });

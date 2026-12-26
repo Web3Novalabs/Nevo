@@ -37,6 +37,7 @@ describe('PoolsController', () => {
             findByContractId: jest.fn(),
             buildWithdrawTx: jest.fn(),
             buildClosePoolTx: jest.fn(),
+            getCategories: jest.fn().mockResolvedValue([]),
           },
         },
         {
@@ -200,7 +201,10 @@ describe('PoolsController (create — Issue #1696)', () => {
   // ── (1) Unauthenticated request returns 401 ──────────────────────────────
 
   it('rejects an unauthenticated POST /pools with 401', async () => {
-    await request(app.getHttpServer()).post('/pools').send(validBody).expect(401);
+    await request(app.getHttpServer())
+      .post('/pools')
+      .send(validBody)
+      .expect(401);
 
     expect(poolsService.findByContractId).not.toHaveBeenCalled();
     expect(contractService.getPoolOnChain).not.toHaveBeenCalled();
@@ -768,5 +772,39 @@ describe('PoolsController (donate auth)', () => {
       .expect(404);
 
     expect(poolsService.buildDonateTx).not.toHaveBeenCalled();
+  });
+});
+
+describe('PoolsController GET /pools/categories', () => {
+  it('returns categories from PoolsService', async () => {
+    const categories = [
+      { category: 'healthcare', count: 4 },
+      { category: 'education', count: 2 },
+    ];
+    const module: TestingModule = await Test.createTestingModule({
+      controllers: [PoolsController],
+      providers: [
+        {
+          provide: PoolsService,
+          useValue: {
+            getCategories: jest.fn().mockResolvedValue(categories),
+            findOneMerged: jest.fn(),
+          },
+        },
+        { provide: ContractService, useValue: {} },
+        { provide: JwtService, useValue: {} },
+      ],
+    }).compile();
+
+    const app = module.createNestApplication();
+    await app.init();
+    try {
+      await request(app.getHttpServer())
+        .get('/pools/categories')
+        .expect(200)
+        .expect(categories);
+    } finally {
+      await app.close();
+    }
   });
 });

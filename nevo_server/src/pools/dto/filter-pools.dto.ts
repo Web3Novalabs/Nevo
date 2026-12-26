@@ -1,5 +1,5 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   IsEnum,
   IsInt,
@@ -55,9 +55,14 @@ export class FilterPoolsDto {
 
   @ApiPropertyOptional({
     description: 'Exact category match, case-insensitive.',
+    maxLength: 100,
   })
   @IsOptional()
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim() : value,
+  )
   @IsString()
+  @MaxLength(100)
   category?: string;
 
   @ApiPropertyOptional({

@@ -90,8 +90,21 @@ describe('PoolCard', () => {
   describe('link', () => {
     it('links to /pools/[id]', () => {
       render(<PoolCard pool={basePool} />);
-      const link = screen.getByRole('link');
-      expect(link).toHaveAttribute('href', '/pools/pool-42');
+      const hrefs = screen
+        .getAllByRole('link')
+        .map((link) => link.getAttribute('href'));
+      expect(hrefs).toContain('/pools/pool-42');
+    });
+
+    it('links the creator to /creators/[publicKey]', () => {
+      render(<PoolCard pool={basePool} />);
+      const link = screen.getByText('GABCDE...0XYZ').closest('a');
+      expect(link).toHaveAttribute('href', '/creators/GABCDEF1234567890XYZ');
+    });
+
+    it('does not link an anonymous creator', () => {
+      render(<PoolCard pool={{ ...basePool, creator: '' }} />);
+      expect(screen.getByText('Anonymous').closest('a')).toBeNull();
     });
   });
 });

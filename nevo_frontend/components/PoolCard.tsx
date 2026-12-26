@@ -46,7 +46,7 @@ export const PoolCard: FC<PoolCardProps> = ({
   const displayDonorCount = donorCount ?? 0;
 
   return (
-    <Link href={`/pools/${id}`} className="block group no-underline">
+    <div className="relative block group">
       <Card
         variant="elevated"
         hoverable
@@ -94,12 +94,19 @@ export const PoolCard: FC<PoolCardProps> = ({
               <span className="block text-xs font-semibold text-[var(--color-text-muted)]">
                 Creator
               </span>
-              <span
-                className="block text-xs font-mono text-[var(--color-text)] truncate"
-                title={creator}
-              >
-                {truncatedCreator}
-              </span>
+              {creator ? (
+                <Link
+                  href={`/creators/${creator}`}
+                  className="relative z-20 block text-xs font-mono text-[var(--color-text)] truncate hover:text-brand-500 hover:underline"
+                  title={creator}
+                >
+                  {truncatedCreator}
+                </Link>
+              ) : (
+                <span className="block text-xs font-mono text-[var(--color-text)] truncate">
+                  {truncatedCreator}
+                </span>
+              )}
             </div>
           </div>
 
@@ -180,6 +187,11 @@ export const PoolCard: FC<PoolCardProps> = ({
           </span>
         </div>
       </Card>
-    </Link>
+      <Link
+        href={`/pools/${id}`}
+        aria-label={title}
+        className="absolute inset-0 z-10 rounded-2xl no-underline"
+      />
+    </div>
   );
 };

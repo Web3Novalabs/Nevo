@@ -121,6 +121,7 @@ async function buildService(
   };
 
   const mockConfigService = {
+    get: jest.fn().mockReturnValue(undefined),
     getOrThrow: jest.fn().mockImplementation((key: string) => {
       if (key === 'TOKEN_ADDRESS') return 'CTOKENADDRESS';
       throw new Error(`Configuration key "${key}" does not exist`);
@@ -304,7 +305,7 @@ describe('PoolsService', () => {
       await service.findAll({ category: 'charity' });
 
       expect(qb.andWhere).toHaveBeenCalledWith(
-        'LOWER(pool.category) = LOWER(:category)',
+        'LOWER(TRIM(pool.category)) = LOWER(:category)',
         { category: 'charity' },
       );
     });
@@ -362,7 +363,7 @@ describe('PoolsService', () => {
 
       // Category filter applied
       expect(qb.andWhere).toHaveBeenCalledWith(
-        'LOWER(pool.category) = LOWER(:category)',
+        'LOWER(TRIM(pool.category)) = LOWER(:category)',
         { category: 'environment' },
       );
       // Pagination applied
@@ -1044,7 +1045,9 @@ describe('PoolsService', () => {
       expect(qb.update).toHaveBeenCalledWith(Pool);
       const [setArg] = qb.set.mock.calls[0];
       expect(setArg.raised()).toBe('raised + :amount');
-      expect(qb.where).toHaveBeenCalledWith('contract_pool_id = :id', { id: '1' });
+      expect(qb.where).toHaveBeenCalledWith('contract_pool_id = :id', {
+        id: '1',
+      });
       expect(qb.setParameter).toHaveBeenCalledWith('amount', '500');
       expect(qb.returning).toHaveBeenCalledWith('*');
       expect(qb.execute).toHaveBeenCalledTimes(1);
@@ -1126,6 +1129,34 @@ describe('PoolsService', () => {
         (call: [Pool]) => call[0].raised,
       );
       expect(written).toEqual(['1500', '1500']);
+    });
+  });
+
+  describe('getCategories', () => {
+    it('returns non-empty case-normalized categories sorted by count and caches the result', async () => {
+      const getRawMany = jest.fn().mockResolvedValue([
+        { category: 'healthcare', count: '3' },
+        { category: 'education', count: '1' },
+      ]);
+      const { service, repo } = await buildService(null, {
+        select: jest.fn().mockReturnThis(),
+        addSelect: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        groupBy: jest.fn().mockReturnThis(),
+        orderBy: jest.fn().mockReturnThis(),
+        getRawMany,
+      } as Partial<MockQueryBuilder>);
+
+      const first = await service.getCategories();
+      const second = await service.getCategories();
+
+      expect(first).toEqual([
+        { category: 'healthcare', count: 3 },
+        { category: 'education', count: 1 },
+      ]);
+      expect(second).toEqual(first);
+      expect(repo.createQueryBuilder).toHaveBeenCalledTimes(1);
+      expect(getRawMany).toHaveBeenCalledTimes(1);
     });
   });
 });
