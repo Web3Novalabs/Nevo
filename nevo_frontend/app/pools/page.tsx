@@ -11,6 +11,10 @@ import {
   type PoolStatus,
 } from '@/src/store/poolsStore';
 import { getDonorCount } from '@/lib/getDonorCount';
+import {
+  fetchPoolCategories,
+  type PoolCategoryCount,
+} from '@/lib/api-client';
 
 type SortOption = 'newest' | 'most-funded' | 'close-to-goal' | 'trending';
 
@@ -93,6 +97,13 @@ const CATEGORY_STYLES: Record<string, { inactive: string; active: string }> = {
   },
 };
 
+function getCategoryStyle(category: string) {
+  const key = Object.keys(CATEGORY_STYLES).find(
+    (k) => k.toLowerCase() === category.toLowerCase()
+  );
+  return key ? CATEGORY_STYLES[key] : undefined;
+}
+
 function clamp(value: number, min: number, max: number) {
   return Math.min(Math.max(value, min), max);
 }
@@ -127,16 +138,28 @@ function isSortOption(value: string | null): value is SortOption {
   );
 }
 
-function normalizeFilters(filters: FilterState, pools: Pool[]): FilterState {
+function normalizeFilters(
+  filters: FilterState,
+  pools: Pool[],
+  availableCategories?: string[]
+): FilterState {
   const bounds = getBounds(pools);
   const minPrice = clamp(filters.minPrice, bounds.min, bounds.max);
   const maxPrice = clamp(filters.maxPrice, minPrice, bounds.max);
 
   return {
     ...filters,
-    categories: filters.categories.filter((category) =>
-      pools.some((pool) => pool.category === category)
-    ),
+    categories: filters.categories.filter((category) => {
+      const normalized = category.trim().toLowerCase();
+      if (availableCategories && availableCategories.length > 0) {
+        return availableCategories.some(
+          (item) => item.toLowerCase() === normalized
+        );
+      }
+      return pools.some(
+        (pool) => pool.category.trim().toLowerCase() === normalized
+      );
+    }),
     statuses: filters.statuses.filter(isPoolStatus),
     minPrice,
     maxPrice,
@@ -146,7 +169,8 @@ function normalizeFilters(filters: FilterState, pools: Pool[]): FilterState {
 
 function parseFiltersFromUrl(
   pools: Pool[],
-  fallback: FilterState
+  fallback: FilterState,
+  availableCategories?: string[]
 ): FilterState {
   if (typeof window === 'undefined') return fallback;
 
@@ -171,7 +195,8 @@ function parseFiltersFromUrl(
       sortBy: isSortOption(sortParam) ? sortParam : DEFAULT_SORT,
       page: Number.isFinite(parsedPage) ? parsedPage : 1,
     },
-    pools
+    pools,
+    availableCategories
   );
 }
 
@@ -220,7 +245,9 @@ function poolMatchesFilters(pool: Pool, filters: FilterState) {
     pool.creator?.toLowerCase().includes(search);
   const matchesCategory =
     filters.categories.length === 0 ||
-    filters.categories.includes(pool.category);
+    filters.categories.some(
+      (category) => category.toLowerCase() === pool.category.trim().toLowerCase()
+    );
   const matchesStatus =
     filters.statuses.length === 0 || filters.statuses.includes(pool.status);
   const matchesPrice =
@@ -271,14 +298,41 @@ function buildDefaultFilters(pools: Pool[]): FilterState {
 
 function BrowsePoolsPageContent() {
   const { pools, loading, error, fetchPools } = usePoolsStore();
+  const [apiCategories, setApiCategories] = useState<
+    PoolCategoryCount[] | null
+  >(null);
+
   useEffect(() => {
     fetchPools();
   }, [fetchPools]);
 
+  useEffect(() => {
+    let active = true;
+    fetchPoolCategories()
+      .then((data) => {
+        if (active) setApiCategories(data);
+      })
+      .catch(() => {
+        // Keep fallback to empty/loaded pools if categories endpoint fails
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const bounds = useMemo(() => getBounds(pools), [pools]);
   const categories = useMemo(
-    () => Array.from(new Set(pools.map((pool) => pool.category))).sort(),
-    [pools]
+    () =>
+      apiCategories !== null
+        ? apiCategories.map((item) => item.category)
+        : Array.from(
+            new Set(
+              pools
+                .map((pool) => pool.category.trim().toLowerCase())
+                .filter(Boolean)
+            )
+          ).sort(),
+    [apiCategories, pools]
   );
   const defaultFilters = useMemo(() => buildDefaultFilters(pools), [pools]);
   const hasHydrated = useRef(false);
@@ -287,14 +341,14 @@ function BrowsePoolsPageContent() {
 
   useEffect(() => {
     const timeout = window.setTimeout(() => {
-      const nextFilters = parseFiltersFromUrl(pools, defaultFilters);
+      const nextFilters = parseFiltersFromUrl(pools, defaultFilters, categories);
       setFilters(nextFilters);
       setSearchInput(nextFilters.search);
       hasHydrated.current = true;
     }, 0);
 
     return () => window.clearTimeout(timeout);
-  }, [defaultFilters, pools]);
+  }, [categories, defaultFilters, pools]);
 
   useEffect(() => {
     if (!hasHydrated.current) return;
@@ -329,19 +383,23 @@ function BrowsePoolsPageContent() {
 
   const categoryCounts = useMemo(
     () =>
-      Object.fromEntries(
-        categories.map((category) => [
-          category,
-          pools.filter((pool) =>
-            poolMatchesFilters(pool, {
-              ...filters,
-              categories: [category],
-              page: 1,
-            })
-          ).length,
-        ])
-      ) as Record<string, number>,
-    [categories, filters, pools]
+      apiCategories !== null
+        ? (Object.fromEntries(
+            apiCategories.map((item) => [item.category, item.count])
+          ) as Record<string, number>)
+        : (Object.fromEntries(
+            categories.map((category) => [
+              category,
+              pools.filter((pool) =>
+                poolMatchesFilters(pool, {
+                  ...filters,
+                  categories: [category],
+                  page: 1,
+                })
+              ).length,
+            ])
+          ) as Record<string, number>),
+    [apiCategories, categories, filters, pools]
   );
 
   const statusCounts = useMemo(
@@ -617,8 +675,8 @@ function BrowsePoolsPageContent() {
                     label={category}
                     labelClassName={
                       filters.categories.includes(category)
-                        ? CATEGORY_STYLES[category]?.active
-                        : CATEGORY_STYLES[category]?.inactive
+                        ? getCategoryStyle(category)?.active
+                        : getCategoryStyle(category)?.inactive
                     }
                     onChange={() => toggleCategory(category)}
                   />

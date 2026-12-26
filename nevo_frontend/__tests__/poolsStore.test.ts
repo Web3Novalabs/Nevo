@@ -171,6 +171,18 @@ describe('poolsStore', () => {
       expect(usePoolsStore.getState().currentPool).toBeNull();
       expect(usePoolsStore.getState().poolLoading).toBe(false);
       expect(usePoolsStore.getState().error).toBe('Network error');
+      expect(usePoolsStore.getState().poolNotFound).toBe(false);
+      expect(result).toBeNull();
+    });
+
+    it('sets poolNotFound when the API returns 404', async () => {
+      mockedGet.mockRejectedValue(
+        Object.assign(new Error('Not Found'), { status: 404 })
+      );
+
+      const result = await usePoolsStore.getState().fetchPool(99);
+
+      expect(usePoolsStore.getState().poolNotFound).toBe(true);
       expect(result).toBeNull();
     });
   });

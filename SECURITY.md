@@ -1,10 +1,10 @@
-# Security Policy
+# Security Policy 
  
 The Nevo team and community take the security of our application, backend services, and smart contracts very seriously. We appreciate responsible security research and disclosure.
 
 ## Supported Versions
 
-We actively support and maintain the latest release of Nevo on the `main` branch. Security fixes will be applied to the current active components:
+We actively support and maintain the latest release of Nevo on the `main` branch. Securit y fixes will be applied to the current active components:
 
 | Component | Directory | Supported | Notes |
 | --- | --- | --- | --- |

@@ -114,6 +114,7 @@ export type ApiPool = {
   goal: string;
   raised: string;
   imageUrl: string | null;
+  tokenAddress: string | null;
   raisedOnChain: string;
   donorCount: number;
   createdAt: string;
@@ -177,4 +178,32 @@ export type PaginatedResponse<T> = {
   total: number;
   page: number;
   limit: number;
+};
+
+/** Pool status values returned by the server. */
+export type PoolStatus =
+  | 'Active'
+  | 'Paused'
+  | 'Completed'
+  | 'Cancelled'
+  | 'Disbursed'
+  | 'Closed';
+
+/** Per-asset donation total in base units. */
+export type AssetTotal = {
+  asset: string;
+  amount: string;
+};
+
+/** Pool count keyed by every PoolStatus value. */
+export type PoolStatusCounts = Record<PoolStatus, number>;
+
+/** Platform totals returned by GET /stats. */
+export type ApiStats = {
+  totalRaised: AssetTotal[];
+  activePools: number;
+  completedPools: number;
+  poolsByStatus: PoolStatusCounts;
+  fundedPools: number;
+  uniqueDonors: number;
 };

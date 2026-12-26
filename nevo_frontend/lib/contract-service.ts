@@ -270,6 +270,26 @@ class ContractService {
     return parseApplicationStatus(value);
   }
 
+  /**
+   * Reads the refund deadline of a pool, as a ledger sequence.
+   *
+   * @throws {ContractReadError} when the deadline cannot be read.
+   */
+  async getPoolDeadline(poolId: number): Promise<number> {
+    return Number(
+      await this.simulateRead<number>(
+        'get_pool_deadline',
+        nativeToScVal(poolId, { type: 'u32' })
+      )
+    );
+  }
+
+  /** Returns the latest ledger's sequence and close time (unix seconds). */
+  async getLatestLedger(): Promise<{ sequence: number; closeTime: number }> {
+    const ledger = await this.server.getLatestLedger();
+    return { sequence: ledger.sequence, closeTime: Number(ledger.closeTime) };
+  }
+
   /** Builds an XDR-encoded transaction to close a pool permanently. */
   async buildClosePoolTransaction(
     poolId: number,
