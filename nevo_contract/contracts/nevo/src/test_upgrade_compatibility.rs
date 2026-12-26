@@ -237,7 +237,7 @@ fn test_migration_is_idempotent() {
 /// test is that the hash is a real, uploaded WASM blob accepted by the
 /// deployer, not that the bytecode differs.
 fn upload_second_build(env: &Env) -> BytesN<32> {
-    let wasm = include_bytes!("../target/wasm32-unknown-unknown/release/hello_world.wasm");
+    let wasm = include_bytes!("../target/wasm32-unknown-unknown/release/nevo.wasm");
     env.deployer().upload_contract_wasm(wasm.as_slice())
 }
 

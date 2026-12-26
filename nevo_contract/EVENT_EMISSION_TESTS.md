@@ -162,17 +162,17 @@ Data: (operation-specific parameters)
 
 ### Run all event tests:
 ```bash
-cargo test --package hello-world -- test_event
+cargo test --package nevo -- test_event
 ```
 
 ### Run specific event test:
 ```bash
-cargo test --package hello-world -- test_event_pool_creation_emits_correct_event
+cargo test --package nevo -- test_event_pool_creation_emits_correct_event
 ```
 
 ### Run with output:
 ```bash
-cargo test --package hello-world -- test_event --nocapture
+cargo test --package nevo -- test_event --nocapture
 ```
 
 ## Known Issues

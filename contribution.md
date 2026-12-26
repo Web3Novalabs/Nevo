@@ -103,7 +103,7 @@ When working in the `Contract` folder:
 
 * Ensure contracts compile/build successfully
 * Ensure **all tests pass**
-* Follow strict formatting rules
+* Follow strict formatting rules (run `cargo fmt --all`; CI fails if `cargo fmt --all -- --check` reports changes)
 * Only modify:
 
   * The main contract file/module being updated
