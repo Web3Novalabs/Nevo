@@ -22,7 +22,7 @@ export interface FormErrors {
 /**
  * Input limits enforced by the Soroban contract (issue #1814). Mirrors
  * `MAX_TITLE_LENGTH`, `MAX_DESCRIPTION_LENGTH` and `MAX_APPLICATION_DATA_LENGTH`
- * in `nevo_contract/contracts/hello-world/src/lib.rs` and the limits in
+ * in `nevo_contract/contracts/nevo/src/lib.rs` and the limits in
  * `nevo_server/src/common/pool-limits.ts`. The contract measures strings in
  * UTF-8 bytes. The same values are readable on-chain through
  * `get_max_title_length`, `get_max_description_length` and

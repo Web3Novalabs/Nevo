@@ -4,7 +4,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT="$ROOT/packages/nevo-contract-client"
-WASM="$ROOT/nevo_contract/target/wasm32v1-none/release/hello_world.wasm"
+WASM="$ROOT/nevo_contract/target/wasm32v1-none/release/nevo.wasm"
 
 (cd "$ROOT/nevo_contract" && stellar contract build)
 

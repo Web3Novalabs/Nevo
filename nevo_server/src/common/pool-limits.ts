@@ -5,7 +5,7 @@ import { registerDecorator, ValidationOptions } from 'class-validator';
  * mirrored here so the API rejects a payload before it can reach a transaction
  * the contract would revert.
  *
- * Keep in sync with `nevo_contract/contracts/hello-world/src/lib.rs`
+ * Keep in sync with `nevo_contract/contracts/nevo/src/lib.rs`
  * (`MAX_TITLE_LENGTH`, `MAX_DESCRIPTION_LENGTH`, `MAX_APPLICATION_DATA_LENGTH`)
  * and with `nevo_frontend/lib/pool-creation-validation.ts`. The contract
  * exposes them at runtime as `get_max_title_length`,

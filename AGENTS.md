@@ -91,7 +91,7 @@ Without the root `npm install`, the pre-commit and pre-push hooks will not run, 
 
 ### Contract (`nevo_contract/`)
 - Soroban (Stellar) smart contract written in Rust
-- Source in `contracts/hello-world/src/` (to be expanded)
+- Source in `contracts/nevo/src/` (to be expanded)
 - Tests are unit tests inside the same file (`#[cfg(test)]` blocks)
 - Build target: `wasm32-unknown-unknown`
 
