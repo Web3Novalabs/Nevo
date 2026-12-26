@@ -89,6 +89,7 @@ const POOL_STATE_TO_STATUS: Record<string, PoolStatus> = {
  * - `don_refnd` — donation refunded
  * - `app_sub`   — application submitted
  * - `pool_stat` — pool state changed
+ * - `sp_accpt`  — pool sponsorship transfer accepted
  */
 type EventHandler = (event: HorizonContractEvent) => Promise<void>;
 
@@ -123,6 +124,7 @@ export class SyncService implements OnModuleInit {
       don_refnd: (e) => this.processRefundEvent(e),
       app_sub: (e) => this.processApplicationSubmittedEvent(e),
       pool_stat: (e) => this.processPoolStateEvent(e),
+      sp_accpt: (e) => this.processSponsorAcceptedEvent(e),
     };
   }
 
@@ -521,6 +523,31 @@ export class SyncService implements OnModuleInit {
     const status = stateName ? POOL_STATE_TO_STATUS[stateName] : undefined;
     if (!status) return;
     await this.poolsService.markStatus(contractPoolId, status);
+  }
+
+  /**
+   * Processes a `sp_accpt` (sponsorship accepted) event emitted by the
+   * contract's `accept_sponsor` function.
+   *
+   * Expected event shape:
+   * - `topic[0]` — Event symbol `"sp_accpt"`.
+   * - `topic[1]` — The on-chain pool identifier (`contractPoolId`).
+   * - `value[0]` — Wallet address of the previous sponsor.
+   * - `value[1]` — Wallet address of the new sponsor (`creatorWallet`).
+   *
+   * Repoints the pool's stored creator/sponsor wallet at the new sponsor so the
+   * API's creator-ownership checks follow the on-chain transfer. A no-op when
+   * the event is missing its pool id or new sponsor.
+   *
+   * @param event - The Horizon contract event to process.
+   */
+  async processSponsorAcceptedEvent(
+    event: HorizonContractEvent,
+  ): Promise<void> {
+    const contractPoolId = event.topic[1];
+    const newSponsor = event.value[1];
+    if (!contractPoolId || !newSponsor) return;
+    await this.poolsService.updateSponsor(contractPoolId, newSponsor);
   }
 
   /**

@@ -29,6 +29,7 @@ const STELLAR_CONTRACT_ID =
 const CREATOR_WALLET = Keypair.random().publicKey();
 const DONOR_WALLET = Keypair.random().publicKey();
 const CLOSER_WALLET = Keypair.random().publicKey();
+const NEW_SPONSOR_WALLET = Keypair.random().publicKey();
 
 const healthResponse = {
   latestLedger: 1000,
@@ -107,6 +108,18 @@ const poolStateEvent = eventResponse({
   txHash: 'tx-pool-stat-001',
 });
 
+const sponsorAcceptedEvent = eventResponse({
+  topic: [
+    nativeToScVal('sp_accpt', { type: 'symbol' }),
+    nativeToScVal('42', { type: 'u32' }),
+  ],
+  value: nativeToScVal([
+    nativeToScVal(CREATOR_WALLET, { type: 'address' }),
+    nativeToScVal(NEW_SPONSOR_WALLET, { type: 'address' }),
+  ]),
+  txHash: 'tx-sponsor-accepted-001',
+});
+
 const poolClosedEvent = eventResponse({
   topic: [
     nativeToScVal('pool_cls', { type: 'symbol' }),
@@ -129,6 +142,7 @@ describe('SyncService', () => {
   const setRaised = jest.fn();
   const decrementRaised = jest.fn();
   const findByContractId = jest.fn();
+  const updateSponsor = jest.fn();
   const isTxProcessed = jest.fn();
   const recordDonation = jest.fn();
   const markDonationRefunded = jest.fn();
@@ -167,6 +181,7 @@ describe('SyncService', () => {
             setRaised,
             decrementRaised,
             findByContractId,
+            updateSponsor,
           },
         },
         {
@@ -188,6 +203,7 @@ describe('SyncService', () => {
     setRaised.mockReset().mockResolvedValue(null);
     decrementRaised.mockReset().mockResolvedValue(null);
     findByContractId.mockReset().mockResolvedValue(null);
+    updateSponsor.mockReset().mockResolvedValue(null);
     isTxProcessed.mockReset().mockResolvedValue(false);
     recordDonation.mockReset().mockResolvedValue(undefined);
     markDonationRefunded.mockReset().mockResolvedValue(undefined);
@@ -279,6 +295,17 @@ describe('SyncService', () => {
       await service.pollHorizonEvents();
 
       expect(markStatus).toHaveBeenCalledWith('42', PoolStatus.Closed);
+    });
+
+    it('dispatches sp_accpt events to the sponsorship handler', async () => {
+      rpcServer.getEvents.mockResolvedValueOnce({
+        events: [sponsorAcceptedEvent],
+        cursor: '',
+      });
+
+      await service.pollHorizonEvents();
+
+      expect(updateSponsor).toHaveBeenCalledWith('42', NEW_SPONSOR_WALLET);
     });
 
     it('has a handler registered for every money-moving contract event', () => {
@@ -848,6 +875,36 @@ describe('SyncService', () => {
         value: ['Active', 'Bogus'],
       });
       expect(markStatus).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('processSponsorAcceptedEvent', () => {
+    it('repoints the pool creator to the new sponsor', async () => {
+      const event: HorizonContractEvent = {
+        topic: ['sp_accpt', 'pool-7'],
+        value: ['GOLDSPONSOR', 'GNEWSPONSOR'],
+      };
+
+      await service.processSponsorAcceptedEvent(event);
+
+      expect(updateSponsor).toHaveBeenCalledWith('pool-7', 'GNEWSPONSOR');
+    });
+
+    it('decodes the sp_accpt event and repoints the creator', async () => {
+      const decoded = service['decodeEvent'](sponsorAcceptedEvent);
+
+      await service.processSponsorAcceptedEvent(decoded);
+
+      expect(updateSponsor).toHaveBeenCalledWith('42', NEW_SPONSOR_WALLET);
+    });
+
+    it('does nothing when the new sponsor is missing', async () => {
+      await service.processSponsorAcceptedEvent({
+        topic: ['sp_accpt', 'pool-7'],
+        value: ['GOLDSPONSOR'],
+      });
+
+      expect(updateSponsor).not.toHaveBeenCalled();
     });
   });
 

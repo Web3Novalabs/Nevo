@@ -85,6 +85,27 @@ export class PoolsService {
     );
   }
 
+  /**
+   * Reassigns a pool's local creator/sponsor wallet after a two-step
+   * sponsorship transfer is accepted on-chain.
+   *
+   * The indexed `creator_wallet` is the source of truth for creator-ownership
+   * checks in the API, so following it here keeps those checks in step with
+   * the on-chain sponsor.
+   * @param contractPoolId The pool's on-chain id.
+   * @param creatorWallet The new sponsor wallet.
+   * @returns The saved pool entity, or null if no such pool is stored locally.
+   */
+  async updateSponsor(
+    contractPoolId: string,
+    creatorWallet: string,
+  ): Promise<Pool | null> {
+    const pool = await this.poolRepo.findOne({ where: { contractPoolId } });
+    if (!pool) return null;
+    pool.creatorWallet = creatorWallet;
+    return this.poolRepo.save(pool);
+  }
+
   async findAll(query: FilterPoolsDto): Promise<{
     data: Pool[];
     total: number;

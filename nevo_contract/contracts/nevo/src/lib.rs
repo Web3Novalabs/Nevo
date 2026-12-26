@@ -119,6 +119,14 @@ const POOL_METADATA_PREFIX: &str = "metadata";
 const MAX_URL_LENGTH: usize = 256;
 const MAX_IMAGE_HASH_LENGTH: usize = 64;
 
+// Per-pool solvency ledger and per-token protocol fee ledger (Issue #1680)
+const POOL_LEDGER_PREFIX: &str = "pool_ledger";
+const TOKEN_FEE_LEDGER_PREFIX: &str = "token_fee_ledger";
+
+// Two-step sponsorship transfer
+const SPONSOR_PROPOSAL_PREFIX: &str = "sponsor_prop";
+const SPONSOR_PROPOSAL_TTL_LEDGERS: u32 = 17_280; // ~24 hours at 5s/ledger
+
 // ─── Event Topics ────────────────────────────────────────────────────────
 
 const POOL_CREATED: Symbol = symbol_short!("pool_crtd");
@@ -471,6 +479,54 @@ pub struct EmergencyWithdrawalRequest {
     pub requested_by: Address,
     /// Pool state before the request paused it; restored on cancellation.
     pub previous_state: PoolState,
+}
+
+/// Per-pool solvency ledger.
+///
+/// Tracks the tokens the contract has actually received for a pool
+/// (`deposited`) against every category of outflow. The pool's `available`
+/// balance is `deposited - claimed - refunded - withdrawn - emergency_out`;
+/// no sequence of outflows can move more tokens out of a pool than were
+/// deposited into it.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PoolLedger {
+    /// Token the pool's deposits and outflows are denominated in.
+    pub token: Address,
+    /// Total tokens received by the contract for this pool.
+    pub deposited: i128,
+    /// Total tokens paid out to students via `claim_funds`.
+    pub claimed: i128,
+    /// Total tokens refunded to donors via `refund_donation`.
+    pub refunded: i128,
+    /// Total unallocated surplus paid to the sponsor via `withdraw_unallocated_funds`.
+    pub withdrawn: i128,
+    /// Total tokens paid out via `execute_emergency_withdraw`.
+    pub emergency_out: i128,
+}
+
+/// Per-token protocol fee ledger, tracking accrued versus claimed fees.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TokenFeeLedger {
+    /// Fees accrued to the protocol for this token but not yet claimed.
+    pub accrued: i128,
+    /// Fees already paid out via `claim_protocol_fees`.
+    pub claimed: i128,
+}
+
+/// Pending two-step sponsorship transfer for a pool.
+///
+/// Created by `propose_sponsor` and consumed by `accept_sponsor` (or cleared
+/// by `cancel_sponsor_proposal`). Expires if not accepted before
+/// `expires_ledger`.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SponsorProposal {
+    /// Address that will become the pool sponsor once the proposal is accepted.
+    pub new_sponsor: Address,
+    /// Ledger sequence after which the proposal can no longer be accepted.
+    pub expires_ledger: u32,
 }
 
 /// Every global protocol parameter, returned in one call by
@@ -2500,6 +2556,8 @@ impl Contract {
             env.panic_with_error(ContractError::NoSurplusToWithdraw);
         }
 
+        debit(&env, pool_id, &token_address, LedgerOutflow::Withdrawn, surplus);
+
         let token_client = token::Client::new(&env, &token_address);
         token_client.transfer(&env.current_contract_address(), &pool.sponsor, &surplus);
 
@@ -2658,6 +2716,12 @@ impl Contract {
             &validation::checked_add_amount(&env, current_fees, fee),
         );
 
+        // Route the outflow through the pool ledger: the full claim (net plus
+        // the retained fee) leaves the pool's available balance, and the fee
+        // is reclassified as accrued protocol fees for the token.
+        debit(&env, pool_id, &token_address, LedgerOutflow::Claimed, claim_amount);
+        accrue_fees(&env, &token_address, fee);
+
         let token_client = token::Client::new(&env, &token_address);
         token_client.transfer(&env.current_contract_address(), &student, &net_transfer);
 
@@ -2712,6 +2776,10 @@ impl Contract {
         if fees == 0 {
             env.panic_with_error(ContractError::NoUnclaimedFees);
         }
+
+        // Route the fee payout through the per-token fee ledger: the claim
+        // cannot exceed the token's accrued-but-unclaimed fees.
+        debit_fees(&env, &token_address, fees);
 
         // Transfer accumulated fees to admin
         let token_client = token::Client::new(&env, &token_address);
@@ -3004,6 +3072,8 @@ impl Contract {
         pool.collected = pool.collected.saturating_sub(contribution);
         put_persistent(&env, &pool_id, &pool);
 
+        debit(&env, pool_id, &token_address, LedgerOutflow::Refunded, contribution);
+
         let token_client = token::Client::new(&env, &token_address);
         token_client.transfer(&env.current_contract_address(), &donor, &contribution);
 
@@ -3067,6 +3137,7 @@ impl Contract {
 
         let token_client = token::Client::new(&env, &token_address);
         token_client.transfer(&donor, &env.current_contract_address(), &amount);
+        credit_deposit(&env, pool_id, &token_address, amount);
 
         let new_collected = record_contribution(&env, pool_id, pool, &donor, amount);
         let new_collected = validation::checked_add_amount(&env, pool.collected, amount);
@@ -3250,6 +3321,14 @@ impl Contract {
         }
 
         env.storage().persistent().remove(&withdrawal_key);
+
+        debit(
+            &env,
+            pool_id,
+            &request.token_address,
+            LedgerOutflow::EmergencyOut,
+            request.amount,
+        );
 
         let token_client = token::Client::new(&env, &request.token_address);
         token_client.transfer(

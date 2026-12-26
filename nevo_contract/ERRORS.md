@@ -412,6 +412,122 @@ try {
 
 ---
 
+#### `Insolvency` (Code 37)
+
+**Raised by:**
+- `claim_funds()` - The claim would push a pool's outflows beyond its available funds
+- `withdraw_unallocated_funds()` - The pool's locked funds exceed its collected total
+- `refund_donation()` - The refund would exceed the pool's available (unspent) funds
+- `execute_emergency_withdraw()` - The emergency outflow would exceed the pool's available funds
+- `claim_protocol_fees()` - The fee claim would exceed the accrued protocol fees
+- `assert_solvency()` - The sum of all pools' available balances plus unpaid fees exceeds the contract's token balance
+
+**Meaning:** A per-pool (or contract-wide) ledger check failed: the contract never lets an outflow exceed the funds a pool actually holds, so over-withdrawing is rejected before any token transfer. This is the on-chain solvency guard.
+
+**Frontend Handling:**
+```javascript
+try {
+  await contract.claimFunds(poolId, student, amount);
+} catch (e) {
+  if (e.errorCode === 37) {
+    showError("This pool does not have enough available funds for that amount.");
+  }
+}
+```
+
+**Server Handling:** Treat as a permanent (non-retryable) failure. Log the pool ID, token and requested amount; surface the shortfall to the caller.
+
+---
+
+#### `NoSurplusToWithdraw` (Code 38)
+
+**Raised by:**
+- `withdraw_unallocated_funds()` - No unallocated surplus remains (surplus == 0)
+
+**Meaning:** The pool has no withdrawable surplus left after accounting for locked (approved + pending) funds.
+
+**Frontend Handling:**
+```javascript
+try {
+  await contract.withdrawUnallocatedFunds(poolId);
+} catch (e) {
+  if (e.errorCode === 38) {
+    showError("There are no unallocated funds to withdraw from this pool.");
+  }
+}
+```
+
+**Server Handling:** Treat as a validation error (HTTP 404 analogy). No retry; the surplus is already zero.
+
+---
+
+#### `CrowdfundingTokenNotSet` (Code 39)
+
+**Raised by:**
+- Any operation that resolves a pool's token (e.g. `donate()`, `claim_funds()`, `get_crowdfunding_token()`) when neither a pool-specific token nor the global crowdfunding token is configured.
+
+**Meaning:** The pool has no token set via `set_pool_token()` and the global crowdfunding token was never configured with `set_crowdfunding_token()`. A token must be configured before the pool can accept or pay out funds.
+
+**Frontend Handling:**
+```javascript
+try {
+  await contract.donate(poolId, donor, amount);
+} catch (e) {
+  if (e.errorCode === 39) {
+    showError("No crowdfunding token is configured for this pool yet.");
+  }
+}
+```
+
+**Server Handling:** Treat as a configuration error (HTTP 503 analogy). Surface it to an operator; do not retry automatically.
+
+---
+
+#### `NoSponsorProposal` (Code 40)
+
+**Raised by:**
+- `accept_sponsor()` - No pending sponsorship proposal exists for the pool
+- `cancel_sponsor_proposal()` - No pending sponsorship proposal exists for the pool
+
+**Meaning:** There is no pending two-step sponsorship transfer to act on for this pool. A proposal must first be created with `propose_sponsor()`.
+
+**Frontend Handling:**
+```javascript
+try {
+  await contract.acceptSponsor(poolId);
+} catch (e) {
+  if (e.errorCode === 40) {
+    showError("There is no pending sponsorship transfer for this pool.");
+  }
+}
+```
+
+**Server Handling:** Treat as a validation error (HTTP 404 analogy). No retry.
+
+---
+
+#### `SponsorProposalExpired` (Code 41)
+
+**Raised by:**
+- `accept_sponsor()` - The pending proposal's `expires_ledger` has passed
+
+**Meaning:** The two-step sponsorship transfer was not accepted before its ledger-based expiry window elapsed. The proposed sponsor can no longer accept; the current sponsor must propose again.
+
+**Frontend Handling:**
+```javascript
+try {
+  await contract.acceptSponsor(poolId);
+} catch (e) {
+  if (e.errorCode === 41) {
+    showError("This sponsorship proposal has expired. Ask the current sponsor to propose again.");
+  }
+}
+```
+
+**Server Handling:** Treat as a permanent failure (HTTP 422 analogy). No retry; a fresh proposal is required.
+
+---
+
 ## String Panic Messages
 
 These are ad-hoc panic messages (not part of the `#[contracterror]` enum). While they should be replaced with typed errors over time, integrators should be aware of them as they may be encountered in production.

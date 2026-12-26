@@ -404,7 +404,8 @@ Events are emitted in the order operations occur:
 1. **Pool Creation** → `POOL_CREATED`
 2. **Donations** → `DONATION_MADE` or `CONTRIBUTION`
 3. **Applications** → `APPLICATION_SUBMITTED`
-4. **Pool Closure** → `POOL_CLOSED`
+4. **Sponsorship** → `SPONSOR_PROPOSED`, `SPONSOR_ACCEPTED`, or `SPONSOR_CANCELLED`
+5. **Pool Closure** → `POOL_CLOSED`
 
 Multiple events of the same type maintain chronological order.
 
