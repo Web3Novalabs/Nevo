@@ -53,6 +53,7 @@ describe('CommentsService', () => {
           useValue: {
             find: jest.fn(),
             findAndCount: jest.fn(),
+            count: jest.fn(),
             findOne: jest.fn(),
             create: jest.fn(),
             save: jest.fn(),
@@ -85,6 +86,8 @@ describe('CommentsService', () => {
     commentRepo = module.get(getRepositoryToken(Comment));
     reportRepo = module.get(getRepositoryToken(CommentReport));
     poolRepo = module.get(getRepositoryToken(Pool));
+    commentRepo.find.mockResolvedValue([]);
+    commentRepo.count.mockResolvedValue(0);
   });
 
   describe('findForPool', () => {
@@ -92,16 +95,56 @@ describe('CommentsService', () => {
       const parent = makeComment({ id: 'p-1' });
       const reply = makeComment({ id: 'c-2', parentId: 'p-1' });
       commentRepo.findAndCount.mockResolvedValue([[parent], 1]);
-      commentRepo.find.mockResolvedValue([reply]);
+      commentRepo.count.mockResolvedValue(2);
+      commentRepo.find.mockResolvedValueOnce([reply]);
 
       const result = await service.findForPool(poolId, 1, 10);
 
       expect(result).toEqual({
         data: [{ ...parent, replies: [reply] }],
         total: 1,
+        totalWithReplies: 2,
         page: 1,
         limit: 10,
       });
+    });
+
+    it('returns deleted parents with live replies as placeholders without counting them', async () => {
+      const deletedParent = makeComment({
+        id: 'p-deleted',
+        authorWallet: 'deleted-author',
+        text: 'deleted text',
+        deletedAt: new Date('2024-01-02T00:00:00Z'),
+      });
+      const deletedParentWithoutReplies = makeComment({
+        id: 'p-empty',
+        deletedAt: new Date('2024-01-03T00:00:00Z'),
+      });
+      const reply = makeComment({ id: 'r-1', parentId: 'p-deleted' });
+      commentRepo.findAndCount.mockResolvedValue([[], 3]);
+      commentRepo.count.mockResolvedValue(4);
+      commentRepo.find
+        .mockResolvedValueOnce([deletedParent, deletedParentWithoutReplies])
+        .mockResolvedValueOnce([reply])
+        .mockResolvedValueOnce([]);
+
+      const result = await service.findForPool(poolId);
+
+      expect(result.data).toEqual([
+        {
+          ...deletedParent,
+          authorWallet: null,
+          text: null,
+          deleted: true,
+          replies: [reply],
+        },
+      ]);
+      expect(result.total).toBe(3);
+      expect(result.totalWithReplies).toBe(4);
+      expect(commentRepo.find).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({ withDeleted: true }),
+      );
     });
 
     it('applies skip/take for the requested page', async () => {
@@ -225,7 +268,7 @@ describe('CommentsService', () => {
       commentRepo.findOne.mockResolvedValue(comment);
       commentRepo.save.mockImplementation((c) => Promise.resolve(c as Comment));
 
-      const result = await service.update('c-1', authorWallet, {
+      const result = await service.update(poolId, 'c-1', authorWallet, {
         text: 'edited',
       });
 
@@ -237,7 +280,7 @@ describe('CommentsService', () => {
       poolRepo.findOne.mockResolvedValue(mockPool);
 
       await expect(
-        service.update('c-1', creatorWallet, { text: 'rewritten' }),
+        service.update(poolId, 'c-1', creatorWallet, { text: 'rewritten' }),
       ).rejects.toBeInstanceOf(ForbiddenException);
       expect(commentRepo.save).not.toHaveBeenCalled();
     });
@@ -247,22 +290,36 @@ describe('CommentsService', () => {
       poolRepo.findOne.mockResolvedValue(mockPool);
 
       await expect(
-        service.update('c-1', otherWallet, { text: 'hacked' }),
+        service.update(poolId, 'c-1', otherWallet, { text: 'hacked' }),
       ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(commentRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('returns NotFound when the comment belongs to another pool', async () => {
+      commentRepo.findOne.mockResolvedValue(
+        makeComment({ poolId: 'other-pool' }),
+      );
+
+      await expect(
+        service.update(poolId, 'c-1', authorWallet, { text: 'edited' }),
+      ).rejects.toBeInstanceOf(NotFoundException);
+      expect(commentRepo.findOne).toHaveBeenCalledWith({
+        where: { id: 'c-1', poolId },
+      });
       expect(commentRepo.save).not.toHaveBeenCalled();
     });
 
     it('throws NotFound for missing or soft-deleted comments', async () => {
       commentRepo.findOne.mockResolvedValueOnce(null);
       await expect(
-        service.update('missing', authorWallet, { text: 'x' }),
+        service.update(poolId, 'missing', authorWallet, { text: 'x' }),
       ).rejects.toBeInstanceOf(NotFoundException);
 
       commentRepo.findOne.mockResolvedValueOnce(
         makeComment({ deletedAt: new Date() }),
       );
       await expect(
-        service.update('c-1', authorWallet, { text: 'x' }),
+        service.update(poolId, 'c-1', authorWallet, { text: 'x' }),
       ).rejects.toBeInstanceOf(NotFoundException);
     });
   });
@@ -271,7 +328,7 @@ describe('CommentsService', () => {
     it('soft-deletes the comment for its author', async () => {
       commentRepo.findOne.mockResolvedValue(makeComment());
 
-      await service.remove('c-1', authorWallet);
+      await service.remove(poolId, 'c-1', authorWallet);
 
       expect(commentRepo.save).toHaveBeenCalledWith(
         expect.objectContaining({ id: 'c-1', deletedAt: expect.any(Date) }),
@@ -282,7 +339,7 @@ describe('CommentsService', () => {
       commentRepo.findOne.mockResolvedValue(makeComment());
       poolRepo.findOne.mockResolvedValue(mockPool);
 
-      await service.remove('c-1', creatorWallet);
+      await service.remove(poolId, 'c-1', creatorWallet);
 
       expect(commentRepo.save).toHaveBeenCalledWith(
         expect.objectContaining({ deletedAt: expect.any(Date) }),
@@ -293,9 +350,23 @@ describe('CommentsService', () => {
       commentRepo.findOne.mockResolvedValue(makeComment());
       poolRepo.findOne.mockResolvedValue(mockPool);
 
-      await expect(service.remove('c-1', otherWallet)).rejects.toBeInstanceOf(
-        ForbiddenException,
+      await expect(
+        service.remove(poolId, 'c-1', otherWallet),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(commentRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('returns NotFound when the comment belongs to another pool', async () => {
+      commentRepo.findOne.mockResolvedValue(
+        makeComment({ poolId: 'other-pool' }),
       );
+
+      await expect(
+        service.remove(poolId, 'c-1', authorWallet),
+      ).rejects.toBeInstanceOf(NotFoundException);
+      expect(commentRepo.findOne).toHaveBeenCalledWith({
+        where: { id: 'c-1', poolId },
+      });
       expect(commentRepo.save).not.toHaveBeenCalled();
     });
 
@@ -303,7 +374,7 @@ describe('CommentsService', () => {
       commentRepo.findOne.mockResolvedValue(null);
 
       await expect(
-        service.remove('missing', authorWallet),
+        service.remove(poolId, 'missing', authorWallet),
       ).rejects.toBeInstanceOf(NotFoundException);
     });
   });

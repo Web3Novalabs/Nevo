@@ -62,17 +62,20 @@ interface Comment {
   hiddenAt?: string | null;
   parentId: string | null;
   replies: Comment[];
+  /** Deleted top-level comment kept as a placeholder for its live replies. */
+  deleted?: boolean;
 }
 
 interface ApiComment {
   id: string;
   poolId: string;
-  authorWallet: string;
-  text: string;
+  authorWallet: string | null;
+  text: string | null;
   parentId: string | null;
   createdAt: string;
   updatedAt?: string | null;
   deletedAt?: string | null;
+  deleted?: boolean;
   hiddenAt?: string | null;
   replies?: ApiComment[];
 }
@@ -81,13 +84,14 @@ function mapApiComment(raw: ApiComment): Comment {
   return {
     id: String(raw.id),
     poolId: String(raw.poolId),
-    authorAddress: raw.authorWallet,
-    text: raw.text,
+    authorAddress: raw.authorWallet ?? '',
+    text: raw.text ?? '',
     createdAt: raw.createdAt,
     updatedAt: raw.updatedAt ?? undefined,
     hiddenAt: raw.hiddenAt ?? null,
     parentId: raw.parentId ?? null,
     replies: (raw.replies ?? []).map(mapApiComment),
+    deleted: raw.deleted === true || raw.deletedAt != null,
   };
 }
 
@@ -536,7 +540,15 @@ function PoolDetailPageContent() {
             <h2 id="comments-heading" className="mb-4 text-lg font-semibold">
               Discussion
               <span className="ml-2 text-sm font-normal text-[var(--color-text-muted)]">
-                ({comments.reduce((sum, c) => sum + 1 + c.replies.length, 0)})
+                (
+                {comments.reduce(
+                  (sum, comment) =>
+                    sum +
+                    (comment.deleted ? 0 : 1) +
+                    comment.replies.filter((reply) => !reply.deleted).length,
+                  0
+                )}
+                )
               </span>
             </h2>
             <CommentsSection
@@ -966,7 +978,17 @@ function CommentsSection({
         )
       );
     } else {
-      setComments((prev) => prev.filter((c) => c.id !== id));
+      // A deleted comment with live replies stays as a placeholder so the
+      // replies remain visible (#1881).
+      setComments((prev) =>
+        prev.flatMap((comment) => {
+          if (comment.id !== id) return [comment];
+          if (comment.replies.length === 0) return [];
+          return [
+            { ...comment, authorAddress: '', text: '', deleted: true },
+          ];
+        })
+      );
     }
     try {
       await deletePoolComment(poolId, id);
@@ -1157,12 +1179,18 @@ function CommentItem({
   const [showReplyForm, setShowReplyForm] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
   const isHidden = Boolean(comment.hiddenAt);
+  const isDeleted = comment.deleted === true;
   const isOwn =
     !isHidden &&
+    !isDeleted &&
     currentUserAddress !== null &&
     currentUserAddress === comment.authorAddress;
   const canReport =
-    !isHidden && currentUserAddress !== null && !isOwn && Boolean(onReport);
+    !isHidden &&
+    !isDeleted &&
+    currentUserAddress !== null &&
+    !isOwn &&
+    Boolean(onReport);
   const isReported = reportedIds?.has(comment.id) ?? false;
   const shortAddress = comment.authorAddress
     ? `${comment.authorAddress.slice(0, 6)}…${comment.authorAddress.slice(-4)}`
@@ -1172,67 +1200,73 @@ function CommentItem({
     <li
       className={`rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4 ${isReply ? 'ml-6 border-l-2 border-l-brand-200' : ''}`}
     >
-      <div className="flex items-start justify-between gap-2">
-        <div className="flex flex-col gap-0.5">
-          <span
-            className="font-mono text-xs font-medium text-brand-600"
-            title={comment.authorAddress || undefined}
-          >
-            {shortAddress}
-          </span>
-          <time
-            dateTime={comment.createdAt}
-            className="text-xs text-[var(--color-text-muted)]"
-          >
-            {formatCommentDate(comment.createdAt)}
-            {isCommentEdited(comment) && (
-              <span
-                className="ml-1 italic"
-                title={`Edited ${formatCommentDate(comment.updatedAt!)}`}
-              >
-                (edited)
-              </span>
-            )}
-          </time>
-        </div>
-        {(isOwn || canReport) && (
-          <div className="flex items-center gap-2">
-            {isOwn && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => setIsEditing(true)}
-                  className="text-xs text-[var(--color-text-muted)] hover:text-brand-600 transition-colors"
-                  aria-label="Edit comment"
+      {!isDeleted && (
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex flex-col gap-0.5">
+            <span
+              className="font-mono text-xs font-medium text-brand-600"
+              title={comment.authorAddress || undefined}
+            >
+              {shortAddress}
+            </span>
+            <time
+              dateTime={comment.createdAt}
+              className="text-xs text-[var(--color-text-muted)]"
+            >
+              {formatCommentDate(comment.createdAt)}
+              {isCommentEdited(comment) && (
+                <span
+                  className="ml-1 italic"
+                  title={`Edited ${formatCommentDate(comment.updatedAt!)}`}
                 >
-                  Edit
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void onDelete()}
-                  className="text-xs text-[var(--color-text-muted)] hover:text-red-600 transition-colors"
-                  aria-label="Delete comment"
-                >
-                  Delete
-                </button>
-              </>
-            )}
-            {canReport && (
-              <button
-                type="button"
-                disabled={isReported}
-                onClick={() => void onReport?.()}
-                className="text-xs text-[var(--color-text-muted)] hover:text-amber-600 transition-colors disabled:cursor-not-allowed disabled:opacity-50"
-                aria-label="Report comment"
-              >
-                {isReported ? 'Reported' : 'Report'}
-              </button>
-            )}
+                  (edited)
+                </span>
+              )}
+            </time>
           </div>
-        )}
-      </div>
+          {(isOwn || canReport) && (
+            <div className="flex items-center gap-2">
+              {isOwn && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setIsEditing(true)}
+                    className="text-xs text-[var(--color-text-muted)] hover:text-brand-600 transition-colors"
+                    aria-label="Edit comment"
+                  >
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void onDelete()}
+                    className="text-xs text-[var(--color-text-muted)] hover:text-red-600 transition-colors"
+                    aria-label="Delete comment"
+                  >
+                    Delete
+                  </button>
+                </>
+              )}
+              {canReport && (
+                <button
+                  type="button"
+                  disabled={isReported}
+                  onClick={() => void onReport?.()}
+                  className="text-xs text-[var(--color-text-muted)] hover:text-amber-600 transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+                  aria-label="Report comment"
+                >
+                  {isReported ? 'Reported' : 'Report'}
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
-      {isEditing ? (
+      {isDeleted ? (
+        <p className="mt-2 text-sm italic text-[var(--color-text-muted)]">
+          [comment deleted]
+        </p>
+      ) : isEditing ? (
         <div className="mt-2">
           <CommentForm
             onSubmit={async (text) => {
@@ -1260,29 +1294,33 @@ function CommentItem({
 
       {!isReply && (
         <div className="mt-3">
-          <button
-            type="button"
-            onClick={() => setShowReplyForm((v) => !v)}
-            className="text-xs text-[var(--color-text-muted)] hover:text-brand-600 transition-colors"
-          >
-            {showReplyForm
-              ? 'Cancel reply'
-              : `Reply${comment.replies.length > 0 ? ` (${comment.replies.length})` : ''}`}
-          </button>
+          {!isDeleted && (
+            <>
+              <button
+                type="button"
+                onClick={() => setShowReplyForm((v) => !v)}
+                className="text-xs text-[var(--color-text-muted)] hover:text-brand-600 transition-colors"
+              >
+                {showReplyForm
+                  ? 'Cancel reply'
+                  : `Reply${comment.replies.length > 0 ? ` (${comment.replies.length})` : ''}`}
+              </button>
 
-          {showReplyForm && (
-            <div className="mt-3">
-              <CommentForm
-                onSubmit={async (text) => {
-                  await onReply(text);
-                  setShowReplyForm(false);
-                }}
-                currentUserAddress={currentUserAddress}
-                placeholder="Write a reply…"
-                onCancel={() => setShowReplyForm(false)}
-                submitLabel="Reply"
-              />
-            </div>
+              {showReplyForm && (
+                <div className="mt-3">
+                  <CommentForm
+                    onSubmit={async (text) => {
+                      await onReply(text);
+                      setShowReplyForm(false);
+                    }}
+                    currentUserAddress={currentUserAddress}
+                    placeholder="Write a reply…"
+                    onCancel={() => setShowReplyForm(false)}
+                    submitLabel="Reply"
+                  />
+                </div>
+              )}
+            </>
           )}
 
           {comment.replies.length > 0 && (

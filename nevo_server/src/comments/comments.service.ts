@@ -8,7 +8,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
-import { IsNull, Repository } from 'typeorm';
+import { IsNull, Not, Repository } from 'typeorm';
 import { Comment } from './comment.entity';
 import { CommentReport } from './comment-report.entity';
 import { Pool } from '../pools/pool.entity';
@@ -17,9 +17,22 @@ import { CreateCommentDto, UpdateCommentDto } from './dto/create-comment.dto';
 export const DEFAULT_REPORT_HIDE_THRESHOLD = 5;
 export const HIDDEN_COMMENT_PLACEHOLDER = '[This comment has been hidden]';
 
+export interface ThreadedComment extends Omit<
+  Comment,
+  'authorWallet' | 'text'
+> {
+  authorWallet: string | null;
+  text: string | null;
+  deleted?: boolean;
+  replies: Comment[];
+}
+
 export interface PaginatedComments {
-  data: Comment[];
+  data: ThreadedComment[];
+  /** Live top-level comments only; used for thread pagination. */
   total: number;
+  /** All live comments, including replies; deleted placeholders are excluded. */
+  totalWithReplies: number;
   page: number;
   limit: number;
 }
@@ -73,8 +86,11 @@ export class CommentsService {
       skip: (safePage - 1) * safeLimit,
       take: safeLimit,
     });
+    const totalWithReplies = await this.commentRepository.count({
+      where: { poolId, deletedAt: IsNull() },
+    });
 
-    const data: Comment[] = [];
+    const data: ThreadedComment[] = [];
     for (const comment of topLevel) {
       const replies = await this.commentRepository.find({
         where: {
@@ -84,16 +100,49 @@ export class CommentsService {
         },
         order: { createdAt: 'ASC' },
       });
-      data.push(
-        Object.assign(this.toPublicComment(comment), {
-          replies: replies.map((r) => this.toPublicComment(r)),
-        }),
-      );
+      data.push({
+        ...this.toPublicComment(comment),
+        replies: replies.map((r) => this.toPublicComment(r)),
+      });
     }
+
+    const deletedTopLevel = await this.commentRepository.find({
+      where: {
+        poolId,
+        parentId: IsNull(),
+        deletedAt: Not(IsNull()),
+      },
+      order: { createdAt: 'ASC' },
+      withDeleted: true,
+    });
+
+    for (const comment of deletedTopLevel) {
+      const replies = await this.commentRepository.find({
+        where: {
+          poolId,
+          parentId: comment.id,
+          deletedAt: IsNull(),
+        },
+        order: { createdAt: 'ASC' },
+      });
+
+      if (replies.length > 0) {
+        data.push({
+          ...comment,
+          authorWallet: null,
+          text: null,
+          deleted: true,
+          replies: replies.map((r) => this.toPublicComment(r)),
+        });
+      }
+    }
+
+    data.sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
 
     return {
       data,
       total,
+      totalWithReplies,
       page: safePage,
       limit: safeLimit,
     };
@@ -139,19 +188,20 @@ export class CommentsService {
   }
 
   async update(
+    poolId: string,
     id: string,
     publicKey: string,
     dto: UpdateCommentDto,
   ): Promise<Comment> {
-    const comment = await this.getActiveComment(id);
+    const comment = await this.getActiveComment(id, poolId);
     await this.assertCanModify(comment, publicKey, 'update');
 
     comment.text = dto.text;
     return this.commentRepository.save(comment);
   }
 
-  async remove(id: string, publicKey: string): Promise<void> {
-    const comment = await this.getActiveComment(id);
+  async remove(poolId: string, id: string, publicKey: string): Promise<void> {
+    const comment = await this.getActiveComment(id, poolId);
     await this.assertCanModify(comment, publicKey, 'remove');
 
     comment.deletedAt = new Date();
@@ -282,9 +332,18 @@ export class CommentsService {
       : DEFAULT_REPORT_HIDE_THRESHOLD;
   }
 
-  private async getActiveComment(id: string): Promise<Comment> {
-    const comment = await this.commentRepository.findOne({ where: { id } });
-    if (!comment || comment.deletedAt) {
+  private async getActiveComment(
+    id: string,
+    poolId?: string,
+  ): Promise<Comment> {
+    const comment = await this.commentRepository.findOne({
+      where: poolId === undefined ? { id } : { id, poolId },
+    });
+    if (
+      !comment ||
+      comment.deletedAt ||
+      (poolId !== undefined && comment.poolId !== poolId)
+    ) {
       throw new NotFoundException('Comment not found');
     }
     return comment;
