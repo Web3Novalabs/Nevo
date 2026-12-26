@@ -21,7 +21,7 @@ Nevo is a Soroban-based smart contract that enables decentralized donation pools
 ```
 nevo_contract/
 ├── contracts/
-│   └── hello-world/
+│   └── nevo/
 │       ├── src/
 │       │   ├── lib.rs                        # Main contract implementation
 │       │   ├── test.rs                       # Core functionality tests
@@ -193,6 +193,7 @@ have their own TTL.
 | Key | Tier | Holds | Written by |
 |-----|------|-------|------------|
 | `admin` | instance | Platform admin address | `set_admin` |
+| `schema_version` | instance | Storage schema version | first `set_admin`, `migrate` |
 | `pool_count` | instance | Pool ID counter | `create_pool` |
 | `creation_fee` | instance | Fee charged on pool creation | `set_creation_fee` |
 | `treasury` | instance | Recipient of claimed protocol fees (defaults to the admin) | `set_treasury` |
@@ -311,6 +312,13 @@ so unpause first to change the admin.
 
 #### `is_paused(env) -> bool`
 Returns whether the whole contract is paused. This is separate from a pool's own `Paused` state.
+
+#### `migrate(env, admin)`
+Runs the pending storage migrations after `upgrade` and records the new storage
+schema version. Each step runs once; calling it again when storage is current
+does nothing. See [Upgrading a Deployed Contract](#upgrading-a-deployed-contract).
+- **Authorization**: Requires the stored admin to sign
+- **Errors**: `AdminNotSet`, `UnauthorizedAdmin`, `SchemaDowngrade` (stored version is newer than the code)
 
 #### `register_school(env, admin, school)`
 Registers a school for pool linkage and application approvals.
@@ -703,6 +711,31 @@ Copy them into the two files and restart both apps. Every run deploys a new
 contract with empty state. If a step fails after the deploy, the script has
 already printed the new contract ID, so you can finish with
 `stellar contract invoke`.
+
+### Upgrading a Deployed Contract
+
+The contract stores a storage schema version (`schema_version`, set on the
+first `set_admin`). When the code expects a newer version than the one stored,
+every state-changing function fails with `MigrationRequired` until the admin
+runs `migrate`. Getters keep working. An upgrade has three steps:
+
+```bash
+# 1. Upload the new WASM and note the returned hash
+stellar contract upload --wasm target/wasm32v1-none/release/nevo.wasm \
+  --source <admin-identity> --network testnet
+
+# 2. Point the contract at the new code
+stellar contract invoke --id <CONTRACT_ID> --source <admin-identity> --network testnet \
+  -- upgrade --admin <ADMIN_ADDRESS> --new_wasm_hash <WASM_HASH>
+
+# 3. Run the storage migrations for the new schema version
+stellar contract invoke --id <CONTRACT_ID> --source <admin-identity> --network testnet \
+  -- migrate --admin <ADMIN_ADDRESS>
+```
+
+`migrate` is idempotent and refuses to run when the stored version is newer than
+the code (`SchemaDowngrade`). A change to the storage layout bumps
+`SCHEMA_VERSION` in `lib.rs` and adds the matching step to `run_migration_step`.
 
 ---
 

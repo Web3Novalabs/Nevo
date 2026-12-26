@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fail if a `src/test*.rs` file of the hello-world contract is not declared as a
+# Fail if a `src/test*.rs` file of the nevo contract is not declared as a
 # module in `src/lib.rs`.
 #
 # An undeclared test file is never compiled, so its tests silently never run
@@ -17,7 +17,7 @@
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
-src="${1:-$here/../contracts/hello-world/src}"
+src="${1:-$here/../contracts/nevo/src}"
 lib="$src/lib.rs"
 pending_file="$here/pending_test_modules.txt"
 

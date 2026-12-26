@@ -83,6 +83,8 @@ These errors are encoded as numeric codes and returned via `env.panic_with_error
 | 39 | `CrowdfundingTokenNotSet` | 409 | No crowdfunding token has been configured (`set_crowdfunding_token`) |
 | 40 | `TitleTooLong` | 400 | Pool title is longer than `MAX_TITLE_LENGTH` (256 bytes) — issue #1814 |
 | 41 | `ApplicationDataTooLong` | 400 | Application data is longer than `MAX_APPLICATION_DATA_LENGTH` (1024 bytes) — issue #1814 |
+| 42 | `MigrationRequired` | 503 | Stored storage schema is older than the code; the admin must call `migrate()` after `upgrade()` — issue #1902 |
+| 43 | `SchemaDowngrade` | 409 | `migrate()` called while the stored schema version is newer than the code — issue #1902 |
 
 > The table above is the full set of codes in `ContractError`. Codes 32 and 33 are declared after 34 and 35 in the source; the numbers are what matter.
 
@@ -579,3 +581,4 @@ See the Contributing Guide for details.
 | 1.0.1 | — | Fixed duplicate discriminants: `TokenTransferFailed` moved 21 → 28, `InvalidTokenAddress` moved 24 → 29 (issue #1639). Documented codes 26, 27, 28, 29. |
 | 1.0.2 | — | Fixed duplicate discriminant: `CrowdfundingTokenNotSet` moved 36 → 39 (36 is `LockedFundsOverflow`). Added codes 60 and 61 for the global pause (issue #1681). |
 | 1.0.2 | — | Regenerated the error table from `ContractError`; added codes 39 (`CrowdfundingTokenNotSet`, previously a duplicate of 36), 40 (`TitleTooLong`) and 41 (`ApplicationDataTooLong`) (issue #1814). |
+| 1.0.3 | — | Added codes 42 (`MigrationRequired`) and 43 (`SchemaDowngrade`) for storage schema migrations (issue #1902). |

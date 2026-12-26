@@ -87,7 +87,7 @@ Follow the same process used in batch A:
 
 `test_upgrade_compatibility` must not mock `update_current_contract_wasm`. Instead:
 
-1. Build a minimal "v1" contract WASM (the current contract with a version constant bumped) and commit it to `contracts/hello-world/testdata/v1.wasm` (gitignored from the release artifact but tracked as a test fixture).
+1. Build a minimal "v1" contract WASM (the current contract with a version constant bumped) and commit it to `contracts/nevo/testdata/v1.wasm` (gitignored from the release artifact but tracked as a test fixture).
 2. In the test, deploy v1, perform state-setting operations, call `upgrade()` with the v2 WASM bytes, and assert that all previously written state is still readable and that the new entry points work.
 
 This is the only reliable way to catch the class of admin-lookup regressions that went unnoticed.

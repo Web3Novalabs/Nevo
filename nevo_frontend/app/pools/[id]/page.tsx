@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useParams, useRouter } from 'next/navigation';
+import { notFound, useParams, useRouter } from 'next/navigation';
 import { DonateModal } from '@/components/DonateModal';
 import { EmptyState } from '@/components/EmptyState';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
@@ -22,7 +22,15 @@ import {
   createPoolComment,
   updatePoolComment,
   deletePoolComment,
+  reportPoolComment,
 } from '@/lib/api-client';
+import { contractService } from '@/lib/contract-service';
+import {
+  applicationDeadlineMs,
+  estimateLedgerTimeMs,
+  formatDeadlineDate,
+  formatTimeUntil,
+} from '@/lib/deadlines';
 
 // Testnet XLM native contract address (same as api-client)
 const TESTNET_XLM_CONTRACT =
@@ -52,6 +60,7 @@ interface Comment {
   text: string;
   createdAt: string;
   updatedAt?: string;
+  hiddenAt?: string | null;
   parentId: string | null;
   replies: Comment[];
 }
@@ -65,6 +74,7 @@ interface ApiComment {
   createdAt: string;
   updatedAt?: string | null;
   deletedAt?: string | null;
+  hiddenAt?: string | null;
   replies?: ApiComment[];
 }
 
@@ -76,6 +86,7 @@ function mapApiComment(raw: ApiComment): Comment {
     text: raw.text,
     createdAt: raw.createdAt,
     updatedAt: raw.updatedAt ?? undefined,
+    hiddenAt: raw.hiddenAt ?? null,
     parentId: raw.parentId ?? null,
     replies: (raw.replies ?? []).map(mapApiComment),
   };
@@ -92,6 +103,7 @@ function PoolDetailPageContent() {
   const {
     currentPool: pool,
     poolLoading: loading,
+    poolNotFound,
     fetchPool,
   } = usePoolsStore();
   const [contributors, setContributors] = useState<Contributor[]>([]);
@@ -100,6 +112,10 @@ function PoolDetailPageContent() {
   const [donateOpen, setDonateOpen] = useState(false);
   const [isClosing, setIsClosing] = useState(false);
   const [withdrawStep, setWithdrawStep] = useState<WithdrawStep>('idle');
+  const [refundDeadlineMs, setRefundDeadlineMs] = useState<number | null>(
+    null
+  );
+  const [now] = useState(() => Date.now());
 
   const handleWithdraw = async () => {
     if (!pool || !publicKey) return;
@@ -168,7 +184,7 @@ function PoolDetailPageContent() {
     const loadPool = async () => {
       const p = await fetchPool(Number(id));
       if (!p) {
-        router.replace('/pools');
+        if (!usePoolsStore.getState().poolNotFound) router.replace('/pools');
       } else {
         setContributors([]);
       }
@@ -201,6 +217,32 @@ function PoolDetailPageContent() {
     };
   }, [id]);
 
+  useEffect(() => {
+    if (!id) return;
+    let cancelled = false;
+    const loadRefundDeadline = async () => {
+      try {
+        const [deadlineLedger, latest] = await Promise.all([
+          contractService.getPoolDeadline(Number(id)),
+          contractService.getLatestLedger(),
+        ]);
+        if (!cancelled && deadlineLedger > 0) {
+          setRefundDeadlineMs(estimateLedgerTimeMs(deadlineLedger, latest));
+        }
+      } catch (err) {
+        if (!cancelled) console.error(err);
+      }
+    };
+    loadRefundDeadline();
+    return () => {
+      cancelled = true;
+    };
+  }, [id]);
+
+  if (poolNotFound) {
+    notFound();
+  }
+
   if (loading) {
     return <PoolDetailSkeleton />;
   }
@@ -225,6 +267,8 @@ function PoolDetailPageContent() {
   const isCompleted = pool.status === 'Completed';
   const isActive = pool.status === 'Active';
   const lastUpdated = pool.createdAt;
+  const deadlineMs = applicationDeadlineMs(pool.applicationDeadline);
+  const applicationsEnded = deadlineMs !== null && deadlineMs <= now;
 
   // Impact Dashboard Calculations
   const averageDonation =
@@ -323,7 +367,15 @@ function PoolDetailPageContent() {
                 Pool Creator
               </h2>
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <WalletAddress address={pool.creator} />
+                <div className="flex flex-wrap items-center gap-3">
+                  <WalletAddress address={pool.creator} />
+                  <Link
+                    href={`/creators/${pool.creator}`}
+                    className="text-xs font-medium text-brand-600 hover:underline"
+                  >
+                    View creator profile
+                  </Link>
+                </div>
                 {isOwner && (
                   <div className="flex gap-2">
                     <Link
@@ -374,7 +426,7 @@ function PoolDetailPageContent() {
                 title="No contributions yet"
                 description="Be the first to support this pool."
                 action={
-                  isActive
+                  isActive && !applicationsEnded
                     ? {
                         label: 'Donate Now',
                         onClick: () => setDonateOpen(true),
@@ -589,14 +641,55 @@ function PoolDetailPageContent() {
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={() => setDonateOpen(true)}
-              disabled={!isActive}
-              className="mt-6 w-full rounded-full bg-brand-600 px-6 py-3 text-sm font-semibold text-white hover:bg-brand-700 transition-colors disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600"
-            >
-              {isCompleted ? 'Pool Closed' : 'Donate Now'}
-            </button>
+            {(deadlineMs !== null || refundDeadlineMs !== null) && (
+              <dl className="mt-5 flex flex-col gap-3 border-t border-[var(--color-border)] pt-5 text-sm">
+                {deadlineMs !== null && (
+                  <div>
+                    <dt className="text-xs text-[var(--color-text-muted)]">
+                      Application deadline
+                    </dt>
+                    <dd className="font-semibold">
+                      <time dateTime={new Date(deadlineMs).toISOString()}>
+                        {formatDeadlineDate(deadlineMs)}
+                      </time>
+                      <span className="ml-2 text-xs font-normal text-[var(--color-text-muted)]">
+                        {applicationsEnded
+                          ? 'Ended'
+                          : `closes in ${formatTimeUntil(deadlineMs, now)}`}
+                      </span>
+                    </dd>
+                  </div>
+                )}
+                {refundDeadlineMs !== null && (
+                  <div>
+                    <dt className="text-xs text-[var(--color-text-muted)]">
+                      Refunds available until
+                    </dt>
+                    <dd className="font-semibold">
+                      <time dateTime={new Date(refundDeadlineMs).toISOString()}>
+                        ~{formatDeadlineDate(refundDeadlineMs)}
+                      </time>
+                      <span className="ml-2 text-xs font-normal text-[var(--color-text-muted)]">
+                        {refundDeadlineMs <= now
+                          ? 'Ended'
+                          : `in ${formatTimeUntil(refundDeadlineMs, now)}`}
+                      </span>
+                    </dd>
+                  </div>
+                )}
+              </dl>
+            )}
+
+            {!applicationsEnded && (
+              <button
+                type="button"
+                onClick={() => setDonateOpen(true)}
+                disabled={!isActive}
+                className="mt-6 w-full rounded-full bg-brand-600 px-6 py-3 text-sm font-semibold text-white hover:bg-brand-700 transition-colors disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600"
+              >
+                {isCompleted ? 'Pool Closed' : 'Donate Now'}
+              </button>
+            )}
 
             {isOwner && isCompleted && (
               <button
@@ -625,7 +718,7 @@ function PoolDetailPageContent() {
               />
             </div>
 
-            {!publicKey && isActive && (
+            {!publicKey && isActive && !applicationsEnded && (
               <p className="mt-3 text-center text-xs text-[var(--color-text-muted)]">
                 Connect your wallet to donate to this pool.
               </p>
@@ -706,6 +799,51 @@ function CommentsSection({
   currentUserAddress,
   loading = false,
 }: CommentsSectionProps) {
+  const [reportedIds, setReportedIds] = useState<Set<string>>(new Set());
+
+  async function handleReportComment(id: string) {
+    if (!currentUserAddress) return;
+    try {
+      const result = await reportPoolComment(poolId, id);
+      setReportedIds((prev) => new Set(prev).add(id));
+      if (result.hidden) {
+        setComments((prev) =>
+          prev.map((c) => {
+            if (c.id === id) {
+              return {
+                ...c,
+                authorAddress: '',
+                text: '[This comment has been hidden]',
+                hiddenAt: new Date().toISOString(),
+              };
+            }
+            return {
+              ...c,
+              replies: c.replies.map((r) =>
+                r.id === id
+                  ? {
+                      ...r,
+                      authorAddress: '',
+                      text: '[This comment has been hidden]',
+                      hiddenAt: new Date().toISOString(),
+                    }
+                  : r
+              ),
+            };
+          })
+        );
+      }
+      toast('Comment reported', 'success');
+    } catch (err) {
+      const status = (err as { response?: { status?: number } })?.response
+        ?.status;
+      if (status === 409) {
+        setReportedIds((prev) => new Set(prev).add(id));
+      }
+      toast(parseApiError(err), 'error');
+    }
+  }
+
   async function handleAddComment(text: string) {
     if (!currentUserAddress) return;
     const optimisticId = `optimistic-${crypto.randomUUID()}`;
@@ -880,6 +1018,9 @@ function CommentsSection({
               onDeleteReply={(replyId) =>
                 handleDeleteComment(replyId, true, comment.id)
               }
+              onReport={() => handleReportComment(comment.id)}
+              onReportReply={(replyId) => handleReportComment(replyId)}
+              reportedIds={reportedIds}
             />
           ))}
         </ul>
@@ -972,6 +1113,9 @@ interface CommentItemProps {
   onDelete: () => void | Promise<void>;
   onEditReply: (replyId: string, text: string) => void | Promise<void>;
   onDeleteReply: (replyId: string) => void | Promise<void>;
+  onReport?: () => void | Promise<void>;
+  onReportReply?: (replyId: string) => void | Promise<void>;
+  reportedIds?: Set<string>;
   isReply?: boolean;
 }
 
@@ -985,6 +1129,19 @@ function formatCommentDate(iso: string) {
   });
 }
 
+// The server sets updatedAt on insert, so allow a small gap before treating a
+// comment as edited.
+const EDIT_THRESHOLD_MS = 1000;
+
+function isCommentEdited(comment: Comment) {
+  if (!comment.updatedAt) return false;
+  return (
+    new Date(comment.updatedAt).getTime() -
+      new Date(comment.createdAt).getTime() >
+    EDIT_THRESHOLD_MS
+  );
+}
+
 function CommentItem({
   comment,
   currentUserAddress,
@@ -993,13 +1150,24 @@ function CommentItem({
   onDelete,
   onEditReply,
   onDeleteReply,
+  onReport,
+  onReportReply,
+  reportedIds,
   isReply = false,
 }: CommentItemProps) {
   const [showReplyForm, setShowReplyForm] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
+  const isHidden = Boolean(comment.hiddenAt);
   const isOwn =
-    currentUserAddress !== null && currentUserAddress === comment.authorAddress;
-  const shortAddress = `${comment.authorAddress.slice(0, 6)}…${comment.authorAddress.slice(-4)}`;
+    !isHidden &&
+    currentUserAddress !== null &&
+    currentUserAddress === comment.authorAddress;
+  const canReport =
+    !isHidden && currentUserAddress !== null && !isOwn && Boolean(onReport);
+  const isReported = reportedIds?.has(comment.id) ?? false;
+  const shortAddress = comment.authorAddress
+    ? `${comment.authorAddress.slice(0, 6)}…${comment.authorAddress.slice(-4)}`
+    : 'Hidden user';
 
   return (
     <li
@@ -1009,7 +1177,7 @@ function CommentItem({
         <div className="flex flex-col gap-0.5">
           <span
             className="font-mono text-xs font-medium text-brand-600"
-            title={comment.authorAddress}
+            title={comment.authorAddress || undefined}
           >
             {shortAddress}
           </span>
@@ -1018,27 +1186,49 @@ function CommentItem({
             className="text-xs text-[var(--color-text-muted)]"
           >
             {formatCommentDate(comment.createdAt)}
-            {comment.updatedAt && <span className="ml-1 italic">(edited)</span>}
+            {isCommentEdited(comment) && (
+              <span
+                className="ml-1 italic"
+                title={`Edited ${formatCommentDate(comment.updatedAt!)}`}
+              >
+                (edited)
+              </span>
+            )}
           </time>
         </div>
-        {isOwn && (
+        {(isOwn || canReport) && (
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setIsEditing(true)}
-              className="text-xs text-[var(--color-text-muted)] hover:text-brand-600 transition-colors"
-              aria-label="Edit comment"
-            >
-              Edit
-            </button>
-            <button
-              type="button"
-              onClick={() => void onDelete()}
-              className="text-xs text-[var(--color-text-muted)] hover:text-red-600 transition-colors"
-              aria-label="Delete comment"
-            >
-              Delete
-            </button>
+            {isOwn && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setIsEditing(true)}
+                  className="text-xs text-[var(--color-text-muted)] hover:text-brand-600 transition-colors"
+                  aria-label="Edit comment"
+                >
+                  Edit
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void onDelete()}
+                  className="text-xs text-[var(--color-text-muted)] hover:text-red-600 transition-colors"
+                  aria-label="Delete comment"
+                >
+                  Delete
+                </button>
+              </>
+            )}
+            {canReport && (
+              <button
+                type="button"
+                disabled={isReported}
+                onClick={() => void onReport?.()}
+                className="text-xs text-[var(--color-text-muted)] hover:text-amber-600 transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+                aria-label="Report comment"
+              >
+                {isReported ? 'Reported' : 'Report'}
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -1058,7 +1248,15 @@ function CommentItem({
           />
         </div>
       ) : (
-        <p className="mt-2 text-sm text-[var(--color-text)]">{comment.text}</p>
+        <p
+          className={`mt-2 text-sm ${
+            isHidden
+              ? 'italic text-[var(--color-text-muted)]'
+              : 'text-[var(--color-text)]'
+          }`}
+        >
+          {comment.text}
+        </p>
       )}
 
       {!isReply && (
@@ -1100,6 +1298,10 @@ function CommentItem({
                   onDelete={() => onDeleteReply(reply.id)}
                   onEditReply={() => {}}
                   onDeleteReply={() => {}}
+                  onReport={
+                    onReportReply ? () => onReportReply(reply.id) : undefined
+                  }
+                  reportedIds={reportedIds}
                   isReply
                 />
               ))}
