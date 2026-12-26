@@ -471,7 +471,7 @@ fn test_admin_privileged_paths_emit_events() {
         &env,
         &s.contract_id,
         soroban_sdk::vec![&env, FEES_CLAIMED.into_val(&env), s.admin.into_val(&env)],
-        (50i128,).into_val(&env),
+        (s.admin.clone(), 50i128).into_val(&env),
     );
     assert_eq!(s.client.get_unclaimed_fees(&s.token), 0);
     assert_eq!(TokenClient::new(&env, &s.token).balance(&s.admin), 50);

@@ -30,6 +30,20 @@ const eslintConfig = defineConfig([
       'no-restricted-imports': 'off',
     },
   },
+  {
+    // Caught errors go through reportError (lib/errors.ts) to reach Sentry.
+    files: ['app/**', 'components/**'],
+    rules: {
+      'no-console': ['error', { allow: ['warn'] }],
+    },
+  },
+  {
+    // ErrorBoundary keeps its own console.error.
+    files: ['components/ErrorBoundary.tsx'],
+    rules: {
+      'no-console': ['error', { allow: ['warn', 'error'] }],
+    },
+  },
   // Override default ignores of eslint-config-next.
   globalIgnores([
     // Default ignores of eslint-config-next:

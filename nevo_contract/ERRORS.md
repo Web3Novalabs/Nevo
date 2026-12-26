@@ -31,7 +31,7 @@ These errors are encoded as numeric codes and returned via `env.panic_with_error
 | 8 | `PoolNotDisbursedOrRefunded` | 422 | Pool must be Disbursed or Cancelled before it can be closed |
 | 9 | `AdminNotSet` | 409 | No platform administrator has been configured |
 | 10 | `NoUnclaimedFees` | 404 | No accumulated protocol fees to claim |
-| 11 | `InvalidFee` | 400 | Fee value is invalid (e.g. negative) |
+| 11 | `InvalidFee` | 400 | Fee value is invalid (negative, or above `MAX_CREATION_FEE`) |
 | 12 | `PoolNotExpired` | 422 | Pool deadline (or its refund grace period) has not passed |
 | 13 | `NoContributionToRefund` | 404 | Donor has no recorded contribution to refund |
 | 14 | `SchoolNotRegistered` | 404 | School address is not registered in the system |
@@ -322,8 +322,9 @@ try {
 
 **Raised by:**
 - `set_creation_fee()` - Fee value is negative
+- `set_creation_fee()` - Fee value exceeds `MAX_CREATION_FEE` (100 000 000 000, i.e. 10 000 tokens at 7 decimals; read it with `get_max_creation_fee()`)
 
-**Meaning:** The fee value provided is invalid. Fees must be non-negative integers.
+**Meaning:** The fee value provided is invalid. Fees must be non-negative integers no greater than `MAX_CREATION_FEE`.
 
 **Frontend Handling:**
 ```javascript
@@ -331,7 +332,7 @@ try {
   await contract.setCreationFee(admin, feeAmount);
 } catch (e) {
   if (e.errorCode === 11) {
-    showError("Fee must be a non-negative number");
+    showError("Fee must be between 0 and the maximum creation fee");
   }
 }
 ```
@@ -428,7 +429,7 @@ These are ad-hoc panic messages (not part of the `#[contracterror]` enum). While
 | `"Application status not found"` | `claim_funds()` | Student has no application status record | Student must apply to pool first |
 | `"Application is not approved"` | `claim_funds()` | Application status is not "Approved" | School must approve application before student can claim |
 | `"Overdraw attempt"` | `claim_funds()` | `amount_claimed + claim_amount > collected` | Cannot claim more than available collected funds |
-| `"Deadline must be in the future"` | `set_pool_deadline()` | Deadline ≤ current ledger sequence | Use a future timestamp |
+| `"Deadline must be in the future"` | `set_pool_deadline()` | Deadline ≤ current ledger timestamp | Use a future timestamp |
 | `"InvalidAmount"` | `set_pool_state()` | Amount argument is ≤ 0 | Provide positive amount |
 | `"Error(Auth, InvalidAction)"` | `admin_confirm_emergency_withdrawal()` | Caller is not the admin (legacy error) | Only admin can perform this action |
 | `"Grace period not elapsed"` | `execute_emergency_withdraw()` | Less than 24 hours have elapsed since request | Wait for grace period to complete |

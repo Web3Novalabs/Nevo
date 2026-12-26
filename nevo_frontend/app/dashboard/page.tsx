@@ -9,6 +9,7 @@ import { WalletAddress } from '@/components/WalletAddress';
 import ProtectedRoute from '@/components/ProtectedRoute';
 import { toast } from '@/components/Toast';
 import { useXdrTransaction } from '@/hooks/useXdrTransaction';
+import { reportError } from '@/lib/errors';
 import type { Pool } from '@/src/store/poolsStore';
 import {
   fetchCreatorPools,
@@ -43,7 +44,7 @@ function DashboardPageContent() {
     } catch (err) {
       const message =
         err instanceof Error ? err.message : 'Failed to load pools';
-      console.error('Failed to load pools:', err);
+      reportError(err, { page: 'dashboard', action: 'load-pools' });
       setPools([]);
       setError(message);
     } finally {
@@ -112,7 +113,7 @@ function DashboardPageContent() {
     } catch (err: unknown) {
       const error = err as Error;
       toast(error.message || 'Failed to archive pools', 'error');
-      console.error(error);
+      reportError(error, { page: 'dashboard', action: 'archive-selected' });
     } finally {
       setConfirming(false);
     }
@@ -280,7 +281,10 @@ function DashboardPageContent() {
             } catch (err: unknown) {
               const error = err as Error;
               toast(error.message || 'Failed to complete action', 'error');
-              console.error(error);
+              reportError(error, {
+                page: 'dashboard',
+                action: actionModal.type,
+              });
             } finally {
               setConfirming(false);
               setActionModal(null);
