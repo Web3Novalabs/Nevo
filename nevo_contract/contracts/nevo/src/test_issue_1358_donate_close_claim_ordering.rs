@@ -93,9 +93,9 @@ fn test_donations_accepted_while_active_and_total_raised_tracks_them() {
     assert_single_event(
         &env,
         &s.contract_id,
-        DONATION_MADE,
+        CONTRIBUTION,
         s.pool_id,
-        (donor.clone(), 300i128, 300i128).into_val(&env),
+        (donor.clone(), 300i128, 300i128, Option::<Address>::None).into_val(&env),
     );
     assert_eq!(s.client.get_total_raised(&s.pool_id), 300);
 
@@ -118,9 +118,9 @@ fn test_donate_claim_close_sequence_keeps_totals_and_event_order() {
     assert_single_event(
         &env,
         &s.contract_id,
-        DONATION_MADE,
+        CONTRIBUTION,
         s.pool_id,
-        (donor.clone(), 600i128, 600i128).into_val(&env),
+        (donor.clone(), 600i128, 600i128, Option::<Address>::None).into_val(&env),
     );
     assert_eq!(s.client.get_total_raised(&s.pool_id), 600);
 

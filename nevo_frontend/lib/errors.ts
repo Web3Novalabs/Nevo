@@ -1,3 +1,4 @@
+import * as Sentry from '@sentry/nextjs';
 import { ApiError } from './api-client';
 
 const FALLBACK_MESSAGE = 'Something went wrong. Please try again.';
@@ -169,4 +170,25 @@ export function parseApiError(err: unknown): string {
   }
 
   return FALLBACK_MESSAGE;
+}
+
+export interface ErrorContext {
+  /** Page or component where the error was caught, e.g. `pool-detail`. */
+  page: string;
+  /** Action that failed, e.g. `withdraw`. */
+  action: string;
+}
+
+/**
+ * Reports a caught error to Sentry, tagged with the page and action that
+ * failed. Logs to the console only in development. Callers remain
+ * responsible for showing the user a toast or inline error.
+ */
+export function reportError(err: unknown, context: ErrorContext): void {
+  Sentry.captureException(err, {
+    tags: { page: context.page, action: context.action },
+  });
+  if (process.env.NODE_ENV === 'development') {
+    console.error(`[${context.page}] ${context.action} failed:`, err);
+  }
 }

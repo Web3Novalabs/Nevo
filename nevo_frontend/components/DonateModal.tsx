@@ -8,7 +8,7 @@ import {
   contractService,
   getDonationTokenAddress,
 } from '@/lib/contract-service';
-import { parseApiError } from '@/lib/errors';
+import { parseApiError, reportError } from '@/lib/errors';
 import { useXdrTransaction } from '@/hooks/useXdrTransaction';
 import type { Pool } from '@/src/store/poolsStore';
 import { CopyButton } from './CopyButton';
@@ -185,7 +185,7 @@ export function DonateModal({
       });
       onDonationSuccess?.();
     } catch (err) {
-      console.error(err);
+      reportError(err, { page: 'donate-modal', action: 'donate' });
       const msg = parseApiError(err);
       let friendlyMsg: string;
       if (

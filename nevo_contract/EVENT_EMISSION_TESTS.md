@@ -13,7 +13,6 @@ Added event topic constants using `symbol_short!` macro:
 
 ```rust
 const POOL_CREATED: Symbol = symbol_short!("pool_crtd");
-const DONATION_MADE: Symbol = symbol_short!("donation");
 const CONTRIBUTION: Symbol = symbol_short!("contrib");
 const POOL_CLOSED: Symbol = symbol_short!("pool_cls");
 const APPLICATION_SUBMITTED: Symbol = symbol_short!("app_sub");
@@ -27,11 +26,11 @@ const APPLICATION_SUBMITTED: Symbol = symbol_short!("app_sub");
 - **Data**: (creator, goal, title, description)
 - **Location**: After pool storage is set
 
-#### B. Donation Event (`donate`)
-- **Event**: `DONATION_MADE`
+#### B. Donation Event (`donate` and `donate_with_token`)
+- **Event**: `CONTRIBUTION`
 - **Topics**: (event_name, pool_id)
-- **Data**: (donor, amount, new_collected)
-- **Location**: After donation is recorded
+- **Data**: (donor, amount, new_collected, token: Option<Address>)
+- **Location**: After donation is recorded (`None` for `donate`, `Some(token)` for `donate_with_token`)
 
 #### C. Pool Closure Event (`close_pool`)
 - **Event**: `POOL_CLOSED`
@@ -47,10 +46,9 @@ const APPLICATION_SUBMITTED: Symbol = symbol_short!("app_sub");
 - **Location**: After application is stored
 
 #### E. Token Donation/Contribution Event (`donate_with_token`)
-- **Event**: `CONTRIBUTION`
+- **Event**: `CONTRIBUTION` (same shape as `donate`)
 - **Topics**: (event_name, pool_id)
-- **Data**: (donor, amount, new_collected, privacy_flag)
-- **Privacy Flag**: `true` (private contribution)
+- **Data**: (donor, amount, new_collected, `Some(token_address)`)
 - **Location**: After token transfer and storage update
 
 ## Test Suite Implementation
@@ -96,8 +94,8 @@ Total tests added: **15 comprehensive event emission tests**
 
 ### ✅ Task 2: Donation Emits with Right Parameters
 **Status**: COMPLETED
-- Event emitted with `DONATION_MADE` topic
-- Contains donor address, donation amount, and updated collected total
+- Event emitted with `CONTRIBUTION` topic by every donation path
+- Contains donor address, donation amount, updated collected total, and `Option<Address>` token
 - Tests: `test_event_donation_emits_with_right_parameters`, `test_event_donation_includes_updated_collected_amount`
 
 ### ✅ Task 3: Pool Creation Event Accurate
@@ -109,7 +107,7 @@ Total tests added: **15 comprehensive event emission tests**
 ### ✅ Task 4: Contribution Event Includes Privacy Flag
 **Status**: COMPLETED
 - Application submissions include privacy flag (false = public)
-- Token donations include privacy flag (true = private)
+- Token donations include the token address in `data[3]`
 - Tests: `test_event_contribution_includes_privacy_flag`, `test_event_token_donation_includes_privacy_flag`
 
 ### ✅ Task 5: All Events Have Required Fields
@@ -133,9 +131,9 @@ Data: (operation-specific parameters)
    - Topics: [POOL_CREATED, pool_id]
    - Data: (creator: Address, goal: u128, title: String, description: String)
 
-2. **DONATION_MADE**
-   - Topics: [DONATION_MADE, pool_id]
-   - Data: (donor: Address, amount: u128, new_collected: u128)
+2. **CONTRIBUTION** (donations)
+   - Topics: [CONTRIBUTION, pool_id]
+   - Data: (donor: Address, amount: i128, new_collected: i128, token: Option<Address>)
 
 3. **POOL_CLOSED**
    - Topics: [POOL_CLOSED, pool_id]
@@ -145,19 +143,11 @@ Data: (operation-specific parameters)
    - Topics: [APPLICATION_SUBMITTED, pool_id]
    - Data: (student: Address, app_count: u32, privacy_flag: bool)
 
-5. **CONTRIBUTION**
-   - Topics: [CONTRIBUTION, pool_id]
-   - Data: (donor: Address, amount: i128, new_collected: u128, privacy_flag: bool)
+## Donation Token Field
 
-## Privacy Flag Implementation
-
-### Public Operations (privacy_flag = false)
-- Student applications via `apply_to_pool`
-- Regular donations via `donate`
-
-### Private Operations (privacy_flag = true)
-- Token-based donations via `donate_with_token`
-- Allows donors to maintain anonymity while contributing
+- `donate` publishes `None` because it performs no token transfer
+- `donate_with_token` publishes `Some(token_address)`
+- Applications via `apply_to_pool` keep their own `privacy_flag = false` field
 
 ## Testing Best Practices Implemented
 

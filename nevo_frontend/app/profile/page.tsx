@@ -12,7 +12,7 @@ import {
   type ApiProfile,
   type ApiHistoryItem,
 } from '@/lib/api-client';
-import { parseApiError } from '@/lib/errors';
+import { parseApiError, reportError } from '@/lib/errors';
 import { toast } from '@/components/Toast';
 
 interface UserPreferences {
@@ -73,7 +73,7 @@ export default function ProfilePage() {
       })
       .catch((err) => {
         const message = parseApiError(err);
-        console.error('Failed to load profile:', err);
+        reportError(err, { page: 'profile', action: 'load-profile' });
         setFetchError(message);
         toast(message, 'error');
       })
