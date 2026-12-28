@@ -376,7 +376,8 @@ Events are emitted in the order operations occur:
 1. **Pool Creation** → `POOL_CREATED`
 2. **Donations** → `CONTRIBUTION` (both `donate` and `donate_with_token`)
 3. **Applications** → `APPLICATION_SUBMITTED`
-4. **Pool Closure** → `POOL_CLOSED`
+4. **Sponsorship** → `SPONSOR_PROPOSED`, `SPONSOR_ACCEPTED`, or `SPONSOR_CANCELLED`
+5. **Pool Closure** → `POOL_CLOSED`
 
 Multiple events of the same type maintain chronological order.
 
