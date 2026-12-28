@@ -180,6 +180,34 @@ describe('PoolDetailPage', () => {
       expect(await screen.findByText('Existing comment')).toBeInTheDocument();
     });
 
+    it('renders a deleted parent placeholder with its live replies', async () => {
+      mockFetchPoolComments.mockResolvedValue([
+        {
+          ...mockComment,
+          authorWallet: null,
+          text: null,
+          deleted: true,
+          replies: [
+            {
+              ...mockComment,
+              id: 'r1',
+              authorWallet: 'GREPLYAUTHOR',
+              text: 'Live reply',
+              parentId: 'c1',
+            },
+          ],
+        },
+      ]);
+
+      render(<PoolDetailPage />);
+
+      expect(await screen.findByText('[comment deleted]')).toBeInTheDocument();
+      expect(screen.getByText('Live reply')).toBeInTheDocument();
+      expect(
+        screen.queryByRole('button', { name: /reply/i })
+      ).not.toBeInTheDocument();
+    });
+
     it('posts a comment through the API and shows it optimistically', async () => {
       mockWalletState.publicKey = 'GAUTHOR';
       let resolveCreate: (value: typeof mockComment) => void = () => {};
